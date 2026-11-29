@@ -194,6 +194,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .down line, .down rect { stroke: var(--down); fill: var(--down); }
 .up line, .down line { stroke-width: 1; }
 .up rect, .down rect { stroke-width: 0; }
+.vol { opacity: 0.45; }
+.vol.vu { fill: var(--up); }
+.vol.vd { fill: var(--down); }
+.vsep { stroke: var(--line); stroke-width: 1; }
 .ma13, .ma26, .ma52 { fill: none; stroke-width: 1.4; stroke-linejoin: round; }
 .ma13 { stroke: var(--ma13); }
 .ma26 { stroke: var(--ma26); stroke-width: 1.8; }
@@ -448,7 +452,7 @@ function addHolds(text) {
   ].filter(Boolean).join(" ");
   return !missing.length;
 }
-// 持ち株と注目のカードのチャート（ローソク足と移動平均）。s は銘柄ごとのファイルの、1つの足の種類ぶん。
+// カードのチャート（ローソク足・移動平均・出来高）。s は銘柄ごとのファイルの、1つの足の種類ぶん。
 // 始値・高値・安値は終値からのずれ（千分率）で入っている。移動平均は、チャートより前の終値（p）も使ってここで計算する
 function stockChart(s, sizes) {
   const n = s.c.length;
@@ -461,7 +465,7 @@ function stockChart(s, sizes) {
     return part.length < size || part.some((v) => v == null) ? null : part.reduce((a, b) => a + b, 0) / size;
   });
   const [maS, maM, maL] = sizes.map(average);
-  return chart({ o, h, l, c: s.c, maS, maM, maL });
+  return chart({ o, h, l, c: s.c, v: s.v, maS, maM, maL });
 }
 // 持ち株のカードは、抜けたばかりの銘柄を先に並べる（その中では足した順）
 function renderHold() {
@@ -486,13 +490,15 @@ function toggleFav(market, code) {
 }
 
 function chart(s) {
-  const W = 320, H = 180, P = 6, n = s.c.length;
+  // 出来高は下の枠に棒で出す（指数や、出来高を入れる前に作ったファイルには無いので、そのときは出さない）
+  const vol = (s.v || []).some((v) => v > 0) ? s.v : null;
+  const W = 320, PH = 180, VH = vol ? 36 : 0, H = PH + VH, P = 6, n = s.c.length;
   const values = [...s.h, ...s.l, ...s.c, ...s.maS, ...s.maM, ...s.maL].filter((v) => v != null);
   const max = Math.max(...values), min = Math.min(...values);
   const span = max - min || 1;
   const step = W / n, body = Math.max(1, step * 0.62);
   const x = (i) => (i + 0.5) * step;
-  const y = (v) => P + ((max - v) / span) * (H - 2 * P);
+  const y = (v) => P + ((max - v) / span) * (PH - 2 * P);
   const f = (v) => v.toFixed(1);
 
   const line = (arr, cls) => {
@@ -508,8 +514,17 @@ function chart(s) {
       <rect x="${f(x(i) - body / 2)}" y="${f(top)}" width="${f(body)}" height="${f(Math.max(0.8, bottom - top))}"></rect>
     </g>`;
   }).join("");
+  let bars = "";
+  if (vol) {
+    const top = Math.max(...vol.filter((v) => v > 0));
+    bars = `<line class="vsep" x1="0" x2="${W}" y1="${PH}" y2="${PH}"></line>` + vol.map((v, i) => {
+      if (!(v > 0) || s.c[i] == null || s.o[i] == null) return "";
+      const hgt = (VH - 4) * v / top;
+      return `<rect class="vol ${s.c[i] >= s.o[i] ? "vu" : "vd"}" x="${f(x(i) - body / 2)}" y="${f(H - hgt)}" width="${f(body)}" height="${f(hgt)}"></rect>`;
+    }).join("");
+  }
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="ローソク足チャート">
-    ${line(s.maL, "ma52")}${line(s.maM, "ma26")}${line(s.maS, "ma13")}${candles}
+    ${line(s.maL, "ma52")}${line(s.maM, "ma26")}${line(s.maS, "ma13")}${candles}${bars}
   </svg>`;
 }
 
