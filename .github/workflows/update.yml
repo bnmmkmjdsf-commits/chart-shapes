@@ -44,7 +44,7 @@ jobs:
       - name: 公開中のページを取ってくる
         run: |
           git clone -q --depth 1 -b gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" site || mkdir -p site
-          rm -rf site/.git
+          rm -rf site/.git site/quiz site/quiz.html   # やめたチャート当てクイズの分は公開しない
       # 定期実行では inputs.reuse_data は空なので、いつも株価を取り直す（watch.json の変更で動いたときだけ取り直さない）
       - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}
         run: pip install -r requirements.txt
@@ -52,12 +52,6 @@ jobs:
         env:
           MARKETS: ${{ github.event.schedule == '0 22 * * 1-5' && 'us' || github.event.schedule == '30 7 * * 1-5' && 'jp' || inputs.markets || 'both' }}
         run: python -u -m screener.gallery --out site/index.html --markets "$MARKETS"   # -u: 進み具合をその場でログに出す
-      # チャート当てクイズの問題（site/quiz/市場/）。株価を取り直した市場だけ作り直す。作れなくても前の問題を残してほかは止めない
-      - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}
-        continue-on-error: true
-        env:
-          MARKETS: ${{ github.event.schedule == '0 22 * * 1-5' && 'us' || github.event.schedule == '30 7 * * 1-5' && 'jp' || inputs.markets || 'both' }}
-        run: python -u -m screener.quiz --site site --markets "$MARKETS"
       - if: ${{ inputs.reuse_data || github.event_name == 'push' }}
         run: python -m screener.retemplate --out site/index.html
       # ポートフォリオのページ（site/portfolio.html）。銘柄ごとの月足ファイルから作るので株価は取り直さない。
@@ -67,8 +61,8 @@ jobs:
         run: |
           pip install -q -r requirements.txt
           python -u -m screener.portfolio --site site
-      # チャート当てクイズ（site/quiz.html）と次のモデルナ探し（site/shape.html）。こちらも作れなくてもほかは止めない
-      - name: クイズと次のモデルナ探しを作る
+      # 次のモデルナ探し（site/shape.html）。こちらも作れなくてもほかは止めない
+      - name: 次のモデルナ探しを作る
         continue-on-error: true
         run: python -u -m screener.play --site site
       # gh-pages ブランチは毎回1コミットで作り直す（古いページの履歴はためない）。
@@ -82,7 +76,6 @@ jobs:
           path: |
             site/index.html
             site/portfolio.html
-            site/quiz.html
             site/shape.html
       - name: gh-pages に公開
         if: github.ref == 'refs/heads/main'
