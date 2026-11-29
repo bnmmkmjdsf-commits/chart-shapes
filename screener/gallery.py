@@ -168,16 +168,16 @@ def _crosses(info, weekly, market):
 
 
 def _charts(frame, bars, symbols):
-    """銘柄ごとのファイルに入れる、1つの足の種類のチャート。{銘柄: {c, p, o, h, l}}。
+    """銘柄ごとのファイルに入れる、1つの足の種類のチャート。{銘柄: {c, p, o, h, l, v}}。
 
     c はチャートに描く終値、p はそれより前の終値（移動平均を描くのに使う）。
     o・h・l は終値からのずれを千分率で持つ（ファイルを軽くするため）:
-    始値は終値から、高値は始値と終値の高い方から上へ、安値は低い方から下へ。
+    始値は終値から、高値は始値と終値の高い方から上へ、安値は低い方から下へ。v は出来高（有効数字4桁）
     """
     close = bars["close"]
     first = max(0, len(close) - CHART_BARS)
     before = max(0, first - max(FRAMES[frame]["ma"]))
-    tables = {key: bars[key].to_numpy(dtype=float) for key in ["open", "high", "low", "close"]}
+    tables = {key: bars[key].to_numpy(dtype=float) for key in ["open", "high", "low", "close", "volume"]}
     charts = {}
     for column, symbol in enumerate(close.columns):
         if symbol not in symbols:
@@ -192,6 +192,7 @@ def _charts(frame, bars, symbols):
                 "o": _permille(o / c - 1),
                 "h": _permille(h / np.maximum(o, c) - 1),
                 "l": _permille(1 - low / np.minimum(o, c)),
+                "v": [_round(v) for v in tables["volume"][first:, column]],
             }
     return charts
 
