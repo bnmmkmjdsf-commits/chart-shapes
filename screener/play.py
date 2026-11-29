@@ -1,9 +1,8 @@
-"""遊べるページ: チャート当てクイズ（quiz.html）と、次のモデルナ探し（shape.html）。
+"""遊べるページ: 次のモデルナ探し（shape.html）。
 
 材料は、ページを作るときに書き出す銘柄ごとの月足（site/s/市場/コード.json）と、売買代金が足りる銘柄の一覧（_liquid.json）。
 株価は取り直さない。
 
-- クイズ: 問題は screener/quiz.py が株価の更新のときに作る（site/quiz/）。ここではページを置くだけ
 - 次のモデルナ探し: 過去に1年で SURGE 倍以上になった銘柄の「上がる前の SHAPE か月の形」を手本にし、
   今の形がどれかの手本にそっくりな銘柄を並べる。形は株価の対数を平均0・ばらつき1にそろえて比べる（値段の高さや振れ幅は見ない）。
   当たりやすさも、過去の各月で「その月までに分かった手本」だけを使って選んだとして試し、ページに出す（後出しにならない）
@@ -128,7 +127,7 @@ def shape_market(site, market, log=print):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="チャート当てクイズと次のモデルナ探しのページを作る")
+    parser = argparse.ArgumentParser(description="次のモデルナ探しのページを作る")
     parser.add_argument("--site", type=Path, default=portfolio.ROOT / "site", help="銘柄ごとの月足ファイル（s/）があるフォルダ")
     args = parser.parse_args()
     site = args.site
@@ -137,8 +136,7 @@ def main():
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     (site / "shape.html").write_text((HERE / "shape_template.html").read_text(encoding="utf-8").replace("__DATA__", payload),
                                      encoding="utf-8")
-    (site / "quiz.html").write_text((HERE / "quiz_template.html").read_text(encoding="utf-8"), encoding="utf-8")
-    print(f"{site / 'shape.html'} と {site / 'quiz.html'} を作りました")
+    print(f"{site / 'shape.html'} を作りました")
 
 
 if __name__ == "__main__":
