@@ -246,7 +246,9 @@ def _build(market, log, site):
     log(f"{market}: 銘柄ごとのチャートのファイルを {count:,} 個書き出しました")
     _write_trend(info, daily, site / STOCK_DIR / market, market, log)
     # cross は持ち株と注目のカードの札、prices は今の株価（☆を付けてからの値動きと、持ち株に足すコードの確かめに使う）
-    result = {"cross": _crosses(info, weekly, market), "prices": _prices(info, daily)}
+    # built は株価を取り直した時刻。ページは銘柄ごとのファイルをこの値つきで読み、前に読んだ古いファイルを使い回さない
+    result = {"cross": _crosses(info, weekly, market), "prices": _prices(info, daily),
+              "built": pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M")}
     if market == "jp":
         # 日本株の業績タブ（株探の決算速報で、好決算と、良くなった決算（改善）のあと株価が上がった銘柄）
         earn = earnings.build(info, {"d": daily}, log)

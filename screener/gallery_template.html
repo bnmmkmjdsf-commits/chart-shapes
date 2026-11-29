@@ -392,7 +392,7 @@ const trends = new Map();
 function loadTrend(market) {
   if (!trends.has(market)) {
     trends.set(market, "loading");
-    fetch(`s/${market}/_trend.json`)
+    fetch(`s/${market}/_trend.json?v=${DATA[market].built || ""}`)
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null)
       .then((data) => { trends.set(market, data); render(); });
@@ -421,7 +421,7 @@ function loadStock(market, code) {
   const key = `${market}|${code}`;
   if (!stockFiles.has(key)) {
     stockFiles.set(key, "loading");
-    fetch(`s/${market}/${encodeURIComponent(code)}.json`)
+    fetch(`s/${market}/${encodeURIComponent(code)}.json?v=${DATA[market].built || ""}`)
       .then((res) => (res.ok ? res.json() : null))
       .catch(() => null)
       .then((data) => {
