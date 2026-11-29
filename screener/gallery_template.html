@@ -78,8 +78,6 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--fo
 }
 h1 { font-size: 1.375rem; font-weight: 600; margin: 0; text-wrap: balance; }
 .sub { margin: 4px 0 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.5; }
-.pflinks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 0.8125rem; }
-.pflinks a { color: var(--accent); text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 上の部分（見出し・切り替え・凡例・件数・銘柄を足す欄）は、スクロールしても画面の上に残す。動くのはカードだけ。
@@ -236,7 +234,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   <header>
     <h1>PEREGRAPH</h1>
     <p class="sub" id="sub">決算の良かった銘柄</p>
-    <nav class="pflinks"><a href="portfolio.html">ポートフォリオ</a><a href="shape.html">次のモデルナ探し</a></nav>
   </header>
 
   <div class="tabs">
@@ -320,6 +317,9 @@ const shortDate = (since) => { const [, m, d] = since.split("-"); return `${Numb
 const turnoverText = (market, v) => market === "jp"
   ? `${Math.round(v / 1e8).toLocaleString()}億円`
   : `${(v / 1e8).toLocaleString("en-US", { maximumFractionDigits: 1 })}億ドル`;
+// ★注目で比べる指数と、「逆行」とみなす動きの大きさ（%）。全体・業種・銘柄のどれもこれ以上動いたときだけ札を出す
+const INDEX_NAME = { jp: "日経平均", us: "ナスダック100" };
+const REVERSE = 1;
 const today = () => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const priceOf = (market, code) => (DATA[market].prices || {})[code] ?? null;
 // 業績タブ。DATA[市場].earn の stocks が好決算（強い順）、improve が改善（決算のあと株価が上がった順）。
@@ -383,6 +383,36 @@ let notice = "", holdNotice = "";
 // stockFiles の値は、読めたらその中身、読み込み中は "loading"、無い・読めないときは null
 const stockFiles = new Map();
 let renderQueued = false;
+// ★注目の「全体・業種と比べる」用の日々の値（s/市場/_trend.json。{dates, index, sectors}）。市場ごとに1回だけ読む
+const trends = new Map();
+function loadTrend(market) {
+  if (!trends.has(market)) {
+    trends.set(market, "loading");
+    fetch(`s/${market}/_trend.json`)
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)
+      .then((data) => { trends.set(market, data); render(); });
+  }
+  const t = trends.get(market);
+  return t && t !== "loading" ? t : null;
+}
+
+// ☆を付けた日（"11/24"。年は持たないので、今日より先なら去年）から今までの、指数と同じ業種の動き（%）。分からなければ null
+function trendSince(market, from, sector) {
+  const t = loadTrend(market);
+  if (!t || !from || !/^\d{1,2}\/\d{1,2}$/.test(from)) return null;
+  const now = new Date(), [m, d] = from.split("/").map(Number);
+  let day = new Date(now.getFullYear(), m - 1, d);
+  if (day > now) day = new Date(now.getFullYear() - 1, m - 1, d);
+  const key = `${day.getFullYear()}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  // ☆を付けた日の終値（休みの日ならその前の取引日）を出発点にする
+  let i = -1;
+  t.dates.forEach((x, k) => { if (x <= key) i = k; });
+  if (i < 0) return null;
+  const move = (series) => (series && series[i] && series.at(-1) ? (series.at(-1) / series[i] - 1) * 100 : null);
+  return { index: move(t.index), sector: move((t.sectors || {})[sector]) };
+}
+
 function loadStock(market, code) {
   const key = `${market}|${code}`;
   if (!stockFiles.has(key)) {
@@ -490,16 +520,30 @@ function card(market, s, opts = {}) {
   const fav = favOf(market, s.code);
   let since = "";
   const now = priceOf(market, s.code);
+  let against = "";
   if (opts.since && fav && fav.price && now) {
     const change = (now / fav.price - 1) * 100;
-    since = `<div class="since">${esc(fav.from || fav.added)} に☆を付けてから <b class="${change >= 0.05 ? "gain" : change <= -0.05 ? "loss" : ""}">${pct(change)}</b></div>`;
+    const cls = (v) => (v >= 0.05 ? "gain" : v <= -0.05 ? "loss" : "");
+    since = `<div class="since">${esc(fav.from || fav.added)} に☆を付けてから <b class="${cls(change)}">${pct(change)}</b></div>`;
+    // 同じ間の全体（指数）と同じ業種。全体も業種も下げたのに上げたら「逆行高」、その逆は「逆行安」
+    const t = s.sector ? trendSince(market, fav.from || fav.added, s.sector) : null;
+    if (t && (t.index != null || t.sector != null)) {
+      const parts = [];
+      if (t.index != null) parts.push(`${INDEX_NAME[market]} <b class="${cls(t.index)}">${pct(t.index)}</b>`);
+      if (t.sector != null) parts.push(`${esc(s.sector)} <b class="${cls(t.sector)}">${pct(t.sector)}</b>`);
+      since += `<div class="since">同じ間に ${parts.join("・")}</div>`;
+      if (t.index != null && t.sector != null) {
+        if (change >= REVERSE && t.index <= -REVERSE && t.sector <= -REVERSE) against = `<span class="badge cu">逆行高</span>`;
+        if (change <= -REVERSE && t.index >= REVERSE && t.sector >= REVERSE) against = `<span class="badge cd">逆行安</span>`;
+      }
+    }
   }
   const button = opts.drop
     ? `<button type="button" class="star drop" data-hold-market="${market}" data-code="${esc(s.code)}" aria-label="持ち株から外す">×</button>`
     : `<button type="button" class="star" data-fav-market="${market}" data-code="${esc(s.code)}" aria-pressed="${Boolean(fav)}" aria-label="${fav ? "注目から外す" : "注目に入れる"}">${fav ? "★" : "☆"}</button>`;
   return `<div class="card">
     <a href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener">
-      <div class="top"><span class="nm">${opts.note && isNew(opts.note.since) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span></div>
+      <div class="top"><span class="nm">${opts.note && isNew(opts.note.since) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span>${against}</div>
       <div class="meta"><span class="id">${esc(s.code)}${now != null ? `<span class="price">${money(market, now)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>
       ${since}
       ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${opts.note.since ? `・${shortDate(opts.note.since)}から` : ""}</div>` : ""}` : ""}

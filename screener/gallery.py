@@ -20,9 +20,9 @@ from . import cross, earnings, jpx, prices, published, watch
 # チャートに描く足の本数
 CHART_BARS = 52
 # 銘柄ごとのファイルに入れる足と、描く移動平均の本数（短期・中期・長期）。
-# カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は週足で見る。月足はポートフォリオ（screener/portfolio.py）が使う。
+# カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は週足で見る。
 # 日足などほかの足は、銘柄を押した先の株探で見る。日足は、週足を作るのと、決算の発表からの値動き・今の株価・売買代金に使う
-FRAMES = {"w": {"label": "週足", "ma": (13, 26, 52)}, "m": {"label": "月足", "ma": (12, 24, 60)}}
+FRAMES = {"w": {"label": "週足", "ma": (13, 26, 52)}}
 TEMPLATE = Path(__file__).with_name("gallery_template.html")
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "site" / "index.html"
 # 米国株の業種は Yahoo のセクター（11分類）を日本語にして出す。日本株は JPX の33業種をそのまま使う
@@ -47,8 +47,8 @@ HOLD_MIN_MARKET_CAP = {"jp": 0, "us": 3e8}
 # 売りたいときにすぐ売れる銘柄だけにする。売買代金は直近 TURNOVER_DAYS 日の中央値で見る
 # （平均でなく中央値にするのは、決算の発表の日などに出来高が跳ねた数日だけで入らないようにするため）
 MIN_TURNOVER = {"jp": 30e8, "us": 2e8}
-# ポートフォリオ（screener/portfolio.py）が使う銘柄の、1日の売買代金の下限（日本株は5億円、米国株は2000万ドル）。業績タブより広く取る
-PORTFOLIO_MIN_TURNOVER = {"jp": 5e8, "us": 2e7}
+# ★注目の「同じ業種」の値動きに数える銘柄の、1日の売買代金の下限（日本株は5億円、米国株は2000万ドル）。業績タブより広く取る
+TREND_MIN_TURNOVER = {"jp": 5e8, "us": 2e7}
 TURNOVER_DAYS = 20
 # 銘柄ごとのチャートのファイルを置くフォルダ（ページと同じ場所の下。その下に市場ごとのフォルダ）
 STOCK_DIR = "s"
@@ -241,12 +241,9 @@ def _build(market, log, site):
     daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # 週足（52週線とチャートの52本）を作れるよう2年取る
     _fill_live_close(daily, info["price"])
     weekly = prices.to_weekly(daily)  # 週足は日足から作る（別に取らない）
-    log(f"{market}: 月足を取得中...")
-    monthly = prices.fetch_bars(wide, "1mo", "10y", "月足", log)  # 60か月線とチャートの52本が描けるよう長く取る
-    _fill_live_close(monthly, info["price"])
-    count = _stock_files(info, {"w": weekly, "m": monthly}, site / STOCK_DIR / market)
+    count = _stock_files(info, {"w": weekly}, site / STOCK_DIR / market)
     log(f"{market}: 銘柄ごとのチャートのファイルを {count:,} 個書き出しました")
-    _write_liquid(info, daily, site / STOCK_DIR / market, market, log)
+    _write_trend(info, daily, site / STOCK_DIR / market, market, log)
     # cross は持ち株と注目のカードの札、prices は今の株価（☆を付けてからの値動きと、持ち株に足すコードの確かめに使う）
     result = {"cross": _crosses(info, weekly, market), "prices": _prices(info, daily)}
     if market == "jp":
@@ -283,14 +280,33 @@ def _mark_since(earn, market, log):
     return out
 
 
-def _write_liquid(info, daily, folder, market, log):
-    """ポートフォリオ（screener/portfolio.py）が使う、1日の売買代金が PORTFOLIO_MIN_TURNOVER 以上の銘柄のコード（_liquid.json）。
-    売買の少ない銘柄を組み入れないため"""
+TREND_DAYS = 260  # ★注目の「全体・業種と比べる」に使う日数（約1年）
+
+
+def _write_trend(info, daily, folder, market, log):
+    """★注目のカードで、☆を付けてからの値動きを全体（指数）・同じ業種と比べるための日々の値（_trend.json）。
+
+    業種の値は、売買代金が TREND_MIN_TURNOVER 以上の銘柄の、その日の騰落率の平均を積み上げたもの（どの銘柄も同じ重さ）。
+    1日で±50%を超える動きはデータの誤りかもしれないので数えない。{dates, index, sectors: {業種: [値]}}
+    """
+    close = daily["close"].iloc[-TREND_DAYS:]
     turnover = (daily["close"] * daily["volume"]).iloc[-TURNOVER_DAYS:].median()
-    codes = sorted(info.at[symbol, "code"] for symbol, value in turnover.items()
-                   if symbol in info.index and value >= PORTFOLIO_MIN_TURNOVER[market])
-    (folder / "_liquid.json").write_text(json.dumps(codes), encoding="utf-8")
-    log(f"{market}: 売買代金が足りる銘柄 {len(codes):,} 個（ポートフォリオ用）")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rets = close.pct_change(fill_method=None)
+    rets = rets.where(rets.abs() < 0.5)
+    index_symbol = next(iter(INDEXES[market].values()))[0]
+    out = {"dates": [d.strftime("%Y-%m-%d") for d in close.index],
+           "index": [_round(v) for v in close[index_symbol].ffill()] if index_symbol in close.columns else [],
+           "sectors": {}}
+    liquid = info[(info.index.isin(turnover[turnover >= TREND_MIN_TURNOVER[market]].index)) & (info["sector"] != "指数")]
+    for sector, members in liquid.groupby("sector").groups.items():
+        cols = [c for c in members if c in rets.columns]
+        if len(cols) < 3:
+            continue
+        level = (1 + rets[cols].mean(axis=1).fillna(0)).cumprod() * 100
+        out["sectors"][sector] = [_round(v) for v in level]
+    (folder / "_trend.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    log(f"{market}: 業種ごとの値動き {len(out['sectors'])} 業種（★注目の比べる用）")
 
 
 def _liquid(earn, market, info, daily, log):
