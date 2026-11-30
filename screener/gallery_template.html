@@ -281,9 +281,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   <p class="listhead" id="listhead"></p>
   <div class="transfer" id="transfer" hidden>
-    <p>☆はこの端末だけに残ります。ほかの端末とそろえるときは「写す」を押し、出た文字をもう一方の端末の欄に貼って「合流」を押してください。</p>
-    <button type="button" id="copysync">この端末の☆と持ち株を写す</button>
-    <form class="holdadd" id="syncform">
+    <p id="cloudstate"></p>
+    <button type="button" id="connect">鍵を入れて、全部の端末で同じにする</button>
+    <button type="button" id="disconnect" hidden>この端末の鍵を外す</button>
+    <p class="local">鍵を入れない端末では、☆はその端末だけに残ります。そろえるときは「写す」を押し、出た文字をもう一方の端末の欄に貼って「合流」を押してください。</p>
+    <button type="button" class="local" id="copysync">この端末の☆と持ち株を写す</button>
+    <form class="holdadd local" id="syncform">
       <input id="synccode" type="text" autocomplete="off" aria-label="ほかの端末で写した文字" placeholder="ほかの端末で写した文字を貼る（PG1:…）">
       <button type="submit">合流</button>
     </form>
@@ -378,6 +381,7 @@ const favOf = (market, code) => allFavs().find(sameStock(market, code));
 const hasHold = (market, code) => allHolds().some(sameStock(market, code));
 // 足す（on）・外す。共通の一覧の銘柄は、この端末で隠す・隠すのをやめる
 function setListed(kind, market, code, on, entry) {
+  if (token) return setCloud(kind, market, code, on, entry);
   if (isShared(kind, market, code)) {
     hiddenShared[kind] = hiddenShared[kind].filter((k) => k !== listKey(market, code));
     if (!on) hiddenShared[kind].push(listKey(market, code));
@@ -391,6 +395,138 @@ function setListed(kind, market, code, on, entry) {
   saveLists();
 }
 let notice = "", holdNotice = "";
+
+// 鍵（GitHub の書き込み用トークン）をこの端末に入れておくと、☆・「足す」・× でリポジトリの watch.json（共通の一覧）を直接書き換え、
+// どの端末にも同じ☆と持ち株が出る。鍵はこの端末のブラウザ（localStorage の github-token-v1）にだけ残る。
+// 鍵のある端末は、開いたときに GitHub から最新の watch.json を読む（ページの作り直しを待たない）。鍵の無い端末は今まで通り
+const REPO = "bnmmkmjdsf-commits/chart-shapes";
+const TOKEN_KEY = "github-token-v1";
+let token = (() => { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } })();
+// watch.json の中身（{hold: {jp: [コード]}, fav: {jp: [{code, price, from}]}}）と SHARED を行き来する
+const toShared = (w) => {
+  SHARED.fav.length = 0; SHARED.hold.length = 0;
+  for (const market of ["jp", "us"]) {
+    SHARED.hold.push(...((w.hold || {})[market] || []).map((code) => ({ market, code })));
+    SHARED.fav.push(...((w.fav || {})[market] || []).map((f) => ({ market, ...f })));
+  }
+};
+// 今のファイルと同じ書き方（1銘柄1行）で書き出す
+function watchText(w) {
+  const codes = (list) => `[${(list || []).map((c) => JSON.stringify(c)).join(", ")}]`;
+  const favList = (list) => (list && list.length
+    ? `[\n${list.map((f) => `      {"code": ${JSON.stringify(f.code)}, "price": ${Number(f.price) || 0}, "from": ${JSON.stringify(f.from || "")}}`).join(",\n")}\n    ]`
+    : "[]");
+  return `{\n  "hold": {\n    "jp": ${codes(w.hold.jp)},\n    "us": ${codes(w.hold.us)}\n  },\n  "fav": {\n    "jp": ${favList(w.fav.jp)},\n    "us": ${favList(w.fav.us)}\n  }\n}\n`;
+}
+const toBase64 = (text) => btoa(Array.from(new TextEncoder().encode(text), (b) => String.fromCharCode(b)).join(""));
+const fromBase64 = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+// GitHub の watch.json を読む（method が PUT なら書く）。失敗したら HTTP の番号を投げる
+async function watchFile(method = "GET", body) {
+  const res = await fetch(`https://api.github.com/repos/${REPO}/contents/watch.json`, {
+    method, cache: "no-store", body: body && JSON.stringify(body),
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw res.status;
+  const data = await res.json();
+  if (method === "GET") {
+    data.watch = JSON.parse(fromBase64(data.content));
+    for (const kind of ["hold", "fav"]) for (const m of ["jp", "us"]) {
+      data.watch[kind] = data.watch[kind] || {};
+      data.watch[kind][m] = data.watch[kind][m] || [];
+    }
+  }
+  return data;
+}
+// 1つの変更を watch.json の中身に当てる。注目は新しく付けた順で、先頭の指数（日付が無い）のすぐ後ろに入れる
+function applyChange(w, kind, market, code, on, entry) {
+  if (kind === "hold") {
+    w.hold[market] = w.hold[market].filter((c) => c !== code);
+    if (on) w.hold[market].push(code);
+    return;
+  }
+  const list = w.fav[market].filter((f) => f.code !== code);
+  if (on) {
+    let at = 0;
+    while (at < list.length && !list[at].from) at++;
+    const old = w.fav[market].find((f) => f.code === code);
+    list.splice(at, 0, old || { code, price: Number((entry || {}).price) || priceOf(market, code) || 0, from: (entry || {}).from || today() });
+  }
+  w.fav[market] = list;
+}
+// 画面はすぐ変え、保存は最新の watch.json を読んでから同じ変更を当てる（ほかの端末の変更を消さないため）。続けて押しても1つずつ順に保存する
+let saving = Promise.resolve();
+const sharedWatch = () => {
+  const w = { hold: { jp: [], us: [] }, fav: { jp: [], us: [] } };
+  for (const h of SHARED.hold) w.hold[h.market].push(h.code);
+  for (const f of SHARED.fav) w.fav[f.market].push({ code: f.code, price: f.price, from: f.from });
+  return w;
+};
+function saveCloud(changes, message) {
+  const w = sharedWatch();
+  for (const c of changes) applyChange(w, ...c);
+  toShared(w);
+  saving = saving.then(async () => {
+    for (let tries = 0; ; tries++) {
+      try {
+        const now = await watchFile();
+        for (const c of changes) applyChange(now.watch, ...c);
+        await watchFile("PUT", { message, content: toBase64(watchText(now.watch)), sha: now.sha });
+        toShared(now.watch);
+        return;
+      } catch (status) {
+        if (status === 409 && tries < 2) continue;  // ほかの端末と同時に保存したときは、読み直してやり直す
+        throw status;
+      }
+    }
+  }).catch((status) => {
+    notice = holdNotice = status === 401 ? "鍵が使えなくなっています（期限切れなど）。作り直して入れ直してください。"
+      : status === 403 || status === 404 ? "鍵に書き込みの許可がありません（作るときに Contents を Read and write にしてください）。"
+        : "保存できませんでした。通信を確かめて、もう一度押してください。";
+    if (status === 401) forgetToken();
+    refreshCloud();
+  }).finally(render);
+}
+function setCloud(kind, market, code, on, entry) {
+  hiddenShared[kind] = hiddenShared[kind].filter((k) => k !== listKey(market, code));
+  saveLists();
+  const label = kind === "fav" ? "注目" : "持ち株";
+  saveCloud([[kind, market, code, on, entry]], `${label}${on ? "に" : "から"} ${code} を${on ? "入れる" : "外す"}`);
+}
+function forgetToken() {
+  token = "";
+  try { localStorage.removeItem(TOKEN_KEY); } catch {}
+}
+function refreshCloud() {
+  if (token) watchFile().then((now) => { toShared(now.watch); render(); }).catch(() => {});
+}
+// 鍵を聞いて確かめる。この端末だけにあった☆と持ち株は watch.json に移し、この端末で隠していた共通の銘柄は watch.json から外す
+async function connectCloud() {
+  const input = (prompt("GitHub の鍵（ghp_ や github_pat_ で始まる文字）を貼り付けてください。この端末のブラウザにだけ残ります。") || "").trim();
+  if (!input) return;
+  token = input;
+  let now;
+  try { now = await watchFile(); } catch (status) {
+    forgetToken();
+    notice = status === 401 ? "鍵が違うようです。もう一度確かめてください。" : "GitHub に届きませんでした。もう一度押してください。";
+    render();
+    return;
+  }
+  try { localStorage.setItem(TOKEN_KEY, token); } catch {}
+  toShared(now.watch);
+  const changes = [];
+  for (const f of favs.slice().reverse()) if (!isShared("fav", f.market, f.code)) changes.push(["fav", f.market, f.code, true, f]);
+  for (const h of holds) if (!isShared("hold", h.market, h.code)) changes.push(["hold", h.market, h.code, true, h]);
+  for (const kind of ["fav", "hold"]) for (const key of hiddenShared[kind]) {
+    const [market, code] = key.split("|");
+    if (isShared(kind, market, code)) changes.push([kind, market, code, false]);
+  }
+  favs = []; holds = []; hiddenShared = { fav: [], hold: [] };
+  saveLists();
+  if (changes.length) saveCloud(changes, "この端末の☆と持ち株を watch.json にそろえる");
+  notice = `鍵を入れました。これからの☆・足す・× は全部の端末に出ます${changes.length ? `（この端末の分 ${changes.length} 件もそろえました）` : ""}。`;
+  render();
+}
+refreshCloud();
 // 持ち株と注目のチャートは、銘柄ごとのファイル（s/市場/コード.json）から読む。全銘柄ぶんをページに持たせると重いため。
 // stockFiles の値は、読めたらその中身、読み込み中は "loading"、無い・読めないときは null
 const stockFiles = new Map();
@@ -608,6 +744,12 @@ function render() {
   document.getElementById("holdgrid").hidden = !isHold;
   grid.hidden = isHold;
   document.getElementById("transfer").hidden = !isFavTab;
+  document.getElementById("cloudstate").textContent = token
+    ? "この端末は GitHub につながっています。☆・足す・× は全部の端末に出ます。"
+    : "鍵（GitHub のトークン）を一度入れると、☆と持ち株が全部の端末で同じになります。";
+  document.getElementById("connect").hidden = Boolean(token);
+  document.getElementById("disconnect").hidden = !token;
+  document.querySelectorAll("#transfer .local").forEach((el) => { el.hidden = Boolean(token); });
   document.getElementById("notice").textContent = notice;
   const lines = FRAMES[state.frame].ma;
   document.getElementById("legend").innerHTML =
@@ -705,6 +847,13 @@ function mergeSync(text) {
     ? `☆を${addedFav}銘柄、持ち株を${addedHold}銘柄足しました。`
     : "足す銘柄はありませんでした（もう全部そろっています）。"];
 }
+document.getElementById("connect").addEventListener("click", connectCloud);
+document.getElementById("disconnect").addEventListener("click", () => {
+  if (!confirm("この端末から鍵を外しますか？（GitHub の一覧はそのまま残ります）")) return;
+  forgetToken();
+  notice = "鍵を外しました。この端末の☆は、またこの端末だけに残ります。";
+  render();
+});
 document.getElementById("copysync").addEventListener("click", () => {
   const code = syncCode();
   const input = document.getElementById("synccode");
