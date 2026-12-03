@@ -14,3 +14,14 @@ def shared(market):
     """ページに持たせる、その市場の持ち株と注目 {"hold": [コード, ...], "fav": [{"code", "price", "from"}, ...]}"""
     watch = json.loads(WATCH.read_text(encoding="utf-8"))
     return {"hold": watch["hold"].get(market, []), "fav": watch["fav"].get(market, [])}
+
+
+FIREBASE = Path(__file__).resolve().parent.parent / "firebase.json"
+
+
+def firebase_config():
+    """ページの Google ログイン（☆と持ち株をどの端末でも同じにする）に使う Firebase の設定を、ページに埋め込む JSON の文字で返す。
+    firebase.json が無ければ "null"（ログインのボタンを出さない）。この設定は秘密ではない（ページを開けば誰でも見える前提のもの）"""
+    if not FIREBASE.exists():
+        return "null"
+    return json.dumps(json.loads(FIREBASE.read_text(encoding="utf-8")), ensure_ascii=False).replace("</", "<\\/")

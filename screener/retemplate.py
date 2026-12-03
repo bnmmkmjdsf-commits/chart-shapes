@@ -28,7 +28,7 @@ def main():
     # JSON を <script> に埋め込むので、"</" で script が閉じないようにする
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", payload), encoding="utf-8")
+    out.write_text(TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", payload).replace("__FIREBASE_CONFIG__", watch.firebase_config()), encoding="utf-8")
     for market, label in [("jp", "日本株"), ("us", "米国株")]:
         earn = data[market].get("earn") or {}
         print(f"{label}: 好決算 {len(earn.get('stocks', []))} 銘柄、改善 {len(earn.get('improve', []))} 銘柄（前回のデータ）")

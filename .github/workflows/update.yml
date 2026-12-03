@@ -9,7 +9,7 @@ on:
   # 新しく足した銘柄のチャートは、次の更新から出る
   push:
     branches: [main]
-    paths: [watch.json]
+    paths: [watch.json, firebase.json]
   workflow_dispatch:          # Actions の画面から手動でも動かせる（main 以外のブランチでは公開せず、試し用に作るだけ）
     inputs:
       reuse_data:
