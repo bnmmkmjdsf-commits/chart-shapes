@@ -22,7 +22,7 @@ https://bnmmkmjdsf-commits.github.io/chart-shapes/
 日経平均（コード `N225`）とナスダック100（`NDX`）は、注目に最初から入れてある。指数は `screener/gallery.py` の `INDEXES` に書くと、同じようにチャートと札が出る。
 
 「持ち株」と「★ 注目」に出す銘柄は、リポジトリの `watch.json` に書く（共通の一覧）。ページがそれを読むので、どの端末で開いても同じ銘柄が出る。
-ふだんはページで足し外しする（☆、持ち株タブの「足す」と ×）。鍵を入れた端末では、押すとページが GitHub の `watch.json` を直接書き換え、どの端末にも同じものが出る（鍵の無い端末には、1分ほどでページが作り直されてから出る）。Claude に「○○を注目に入れて」と頼んで書き換えてもらってもよい。
+ふだんはページで足し外しする（☆、持ち株タブの「足す」と ×）。Google でログインした端末では、☆と持ち株は Firebase に置かれ、どの端末にもすぐ同じものが出る（下の「Google ログイン」）。Claude に「○○を注目に入れて」と頼んで `watch.json` を書き換えてもらうと、ログインしていない端末に出る共通の一覧が変わる。
 
 ```json
 {
@@ -35,17 +35,28 @@ https://bnmmkmjdsf-commits.github.io/chart-shapes/
 - どちらのカードも、週足のチャートと、抜けたばかりのときの札が出る。持ち株は、抜けたばかりの銘柄が先に並ぶ
 - リポジトリは公開なので、ここに書いたコードは誰でも見られる（株数や買値は書かない）
 
-鍵（GitHub のトークン）は、★注目タブの「鍵を入れて、全部の端末で同じにする」から端末ごとに一度入れる。その端末のブラウザ（localStorage の `github-token-v1`）にだけ残る。
-入れたとき、その端末だけにあった☆と持ち株は `watch.json` に移し、その端末で隠していた共通の銘柄は `watch.json` から外す。保存は、最新の `watch.json` を読んでから変更を当てる（ほかの端末の変更を消さない）。
+### Google ログイン
 
-鍵の作り方（1回だけ。同じ鍵をどの端末に入れてもよい）:
+★注目タブの「Google でログイン」で、☆と持ち株を Firebase（Google の無料のサービス）の Firestore に置く。保存先は `users/ログインした人のid` の1つの文書で、中身は `watch.json` と同じ形。
+同じ Google アカウントでログインした端末どうしは、足し外しがすぐ届く。初めてログインしたときは、その端末で見えていた☆と持ち株（共通の一覧＋その端末だけの分）をそのまま入れる。
 
-1. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
-2. Repository access は「Only select repositories」で `chart-shapes` だけを選ぶ
-3. Permissions の Contents を「Read and write」にする
-4. 期限（Expiration）は長めにする。切れたらページが「鍵が使えなくなっています」と出すので作り直す
+- Firebase の設定（秘密ではない、ページに出してよいもの）は `firebase.json` に置き、ページを作るときに埋め込む（`screener/watch.py` の `firebase_config`）。無ければログインのボタンを出さない
+- Firestore のルールで、本人だけが自分の文書を読み書きできるようにする:
 
-鍵を入れない端末では、☆・「足す」・× はその端末だけに残る（ブラウザの localStorage。足した銘柄は `favorites-v1`・`holdings-v1`、共通の一覧から外した銘柄は `hidden-v1`）。端末どうしは「写す」「合流」でそろえられる。
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
+```
+
+- Authentication の承認済みドメインに `bnmmkmjdsf-commits.github.io` を入れる
+
+ログインしていない端末では、☆・「足す」・× はその端末だけに残る（ブラウザの localStorage。足した銘柄は `favorites-v1`・`holdings-v1`、共通の一覧から外した銘柄は `hidden-v1`）。端末どうしは「写す」「合流」でそろえられる。
 端末どうしでそろえるときは、注目タブの「この端末の☆と持ち株を写す」で出る文字（`PG1:` で始まる）を、もう一方の端末の欄に貼って「合流」を押す。足すだけで、消すことはしない。
 
 ## 銘柄ごとのファイル
