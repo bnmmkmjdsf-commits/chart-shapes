@@ -524,7 +524,18 @@ async function signIn() {
       if (error && (error.code === "auth/popup-blocked" || error.code === "auth/operation-not-supported-in-this-environment")) await c.A.signInWithRedirect(c.auth, provider);
       else if (!(error && error.code === "auth/popup-closed-by-user")) throw error;
     }
-  } catch { notice = "ログインできませんでした。もう一度押してください。"; render(); }
+  } catch (error) {
+    // 断られた理由ごとに、Firebase の画面で直す場所を出す
+    const code = (error && error.code) || "unknown";
+    const fix = {
+      "auth/operation-not-allowed": "Firebase の Authentication →「ログイン方法」で Google を「有効」にしてください。",
+      "auth/configuration-not-found": "Firebase の Authentication で「始める」を押し、「ログイン方法」で Google を「有効」にしてください。",
+      "auth/unauthorized-domain": "Firebase の Authentication →「設定」→「承認済みドメイン」に bnmmkmjdsf-commits.github.io を足してください。",
+      "auth/api-key-not-valid.-please-pass-a-valid-api-key.": "Firebase の設定の文字（apiKey）が違うようです。",
+    }[code] || "もう一度押してください。";
+    notice = `ログインできませんでした（${code}）。${fix}`;
+    render();
+  }
 }
 startCloud();
 // 持ち株と注目のチャートは、銘柄ごとのファイル（s/市場/コード.json）から読む。全銘柄ぶんをページに持たせると重いため。
