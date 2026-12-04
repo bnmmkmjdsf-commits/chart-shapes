@@ -504,8 +504,15 @@ function startCloud() {
     });
   }).catch(() => { notice = "ログインの仕組みを読み込めませんでした。通信を確かめて開き直してください。"; render(); });
 }
-function cloudFailed() {
-  notice = holdNotice = "保存・読み込みができませんでした。通信を確かめて、もう一度押してください。";
+// 保存・読み込みに失敗したとき、理由（Firestore の code）と、Firebase の画面で直す場所を出す
+function cloudFailed(error) {
+  const code = (error && error.code) || "unknown";
+  const fix = {
+    "permission-denied": "Firebase の Firestore Database →「ルール」タブを、README にあるルールにして「公開」してください。",
+    "not-found": "Firebase の「Firestore Database」で「データベースの作成」をしてください。",
+    "failed-precondition": "Firebase の「Firestore Database」で「データベースの作成」をしてください。",
+  }[code] || "通信を確かめて、もう一度押してください。";
+  notice = holdNotice = `保存・読み込みができませんでした（${code}）。${fix}`;
   render();
 }
 // ログイン中の足し外し。画面はすぐ変え、Firebase に丸ごと保存する（ほかの端末にはすぐ届く）
