@@ -59,6 +59,12 @@ service cloud.firestore {
 ログインしていない端末では、☆・「足す」・× はその端末だけに残る（ブラウザの localStorage。足した銘柄は `favorites-v1`・`holdings-v1`、共通の一覧から外した銘柄は `hidden-v1`）。端末どうしは「写す」「合流」でそろえられる。
 端末どうしでそろえるときは、注目タブの「この端末の☆と持ち株を写す」で出る文字（`PG1:` で始まる）を、もう一方の端末の欄に貼って「合流」を押す。足すだけで、消すことはしない。
 
+## 新しい版への読み直し
+
+ページを書き出すたび（`screener/page.py`）に版（作った時刻）を変え、同じ値を `index.html` の `BUILD` と `version.json` に入れる。
+ページは、開いたとき・タブに戻ってきたとき・30分おきに `version.json` を読み、自分より新しい版があれば読み直す（見ていたタブとスクロールの位置に戻る）。
+iPhone の Safari などが、前に開いたページを読み直さずに出し続けるため。欄に入力している途中なら読み直さず、知らせだけ出す。同じ版へは1回しか読み直さない。
+
 ## 銘柄ごとのファイル
 
 持ち株と注目のチャートは、ページに埋め込まず、銘柄ごとのファイル（`s/市場/コード.json`）からページが読む。
@@ -132,6 +138,7 @@ Windows のパス長制限を避けるため、仮想環境はプロジェクト
 | `screener/earnings.py`, `earnings.json` | 株探の決算速報（日本株）と Yahoo Finance の決算の予定表（米国株）から、業績の良い銘柄と悪い銘柄を拾う |
 | `screener/gallery.py`, `screener/gallery_template.html` | ページの書き出しと、ページの見た目 |
 | `screener/watch.py`, `watch.json` | 持ち株と注目の銘柄（どの端末にも出す共通の一覧） |
+| `screener/page.py` | ページ（index.html）と version.json の書き出し |
 | `screener/published.py`, `screener/retemplate.py` | 公開中のページのデータを取り出す・それを使ってページだけ作り直す |
 
 ## 制約

@@ -324,6 +324,21 @@ const STEP = 20;
 // shape は業績タブで出す方（good が好決算、improve が改善）
 // earnMarket は業績タブで出す市場
 const state = { market: "rank", frame: "w", shape: "good", earnMarket: "jp", shown: STEP };
+// 新しい版に読み直したときは、見ていたタブ（とスクロールの位置）に戻す
+const RESUME_KEY = "peregraph-resume";
+let resumeY = 0;
+try {
+  const saved = JSON.parse(sessionStorage.getItem(RESUME_KEY) || "null");
+  sessionStorage.removeItem(RESUME_KEY);
+  if (saved && ["rank", "earn", "fav", "hold"].includes(saved.market)) {
+    state.market = saved.market;
+    if (["jp", "us"].includes(saved.earnMarket)) state.earnMarket = saved.earnMarket;
+    if (["good", "improve"].includes(saved.shape)) state.shape = saved.shape;
+    resumeY = Number(saved.y) || 0;
+  }
+} catch {}
+// 読み直したときに付けた「?v=版」は、アドレス欄から消しておく（ブックマークなどに残さない）
+if (/[?&]v=/.test(location.search)) history.replaceState(null, "", location.pathname + location.hash);
 // チャートの足（週足だけ）。ma はチャートに描く移動平均（短期・中期・長期）で、ページを作る側（gallery.py の FRAMES）と同じ本数
 const FRAMES = {
   w: { name: "週足", ma: ["13週線", "26週線", "52週線"], sizes: [13, 26, 52], ago: "週前" },
@@ -920,7 +935,46 @@ document.getElementById("more").addEventListener("click", () => {
   state.shown += STEP;
   render();
 });
+
+// 新しい版の確かめ。ページを作るたびに BUILD（作った時刻）が変わり、同じ値が version.json にも入る。
+// 開いたとき・タブに戻ってきたとき・30分おきに version.json を読み（ブラウザに残った古いものは使わない）、
+// このページより新しい版があれば読み直す。iPhone の Safari などは、前に開いたページを読み直さずに出し続けるため。
+// 欄に何か入力している途中なら読み直さず、知らせだけ出す。同じ版へは1回しか読み直さない（古いページが届き続けるときの空回りを防ぐ）
+const BUILD = "__BUILD__";
+async function checkVersion() {
+  let latest;
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    latest = String((await res.json()).build || "");
+  } catch { return; }
+  if (!/^\d{14}$/.test(latest) || latest <= BUILD) return;
+  const typing = [...document.querySelectorAll("input")].some((el) => el.value.trim() || el === document.activeElement);
+  if (typing) {
+    notice = holdNotice = "新しい版があります。入力が済んだら、ページを開き直すと最新になります。";
+    render();
+    return;
+  }
+  try {
+    if (sessionStorage.getItem("peregraph-reloaded") === latest) return;
+    sessionStorage.setItem("peregraph-reloaded", latest);
+  } catch {}
+  try {
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ market: state.market, earnMarket: state.earnMarket, shape: state.shape, y: scrollY }));
+  } catch {}
+  location.replace(`${location.pathname}?v=${latest}${location.hash}`);
+}
+checkVersion();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) checkVersion(); });
+setInterval(() => { if (document.visibilityState === "visible") checkVersion(); }, 30 * 60 * 1000);
+
 render();
+// 読み直す前のスクロールの位置に戻す（カードのチャートは後から読み込まれて高さが変わるので、少し待ってからも合わせる）
+if (resumeY) {
+  requestAnimationFrame(() => scrollTo(0, resumeY));
+  setTimeout(() => scrollTo(0, resumeY), 800);
+}
 </script>
 </body>
 </html>

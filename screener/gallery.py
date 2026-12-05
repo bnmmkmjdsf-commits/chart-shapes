@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import cross, earnings, jpx, prices, published, watch
+from . import cross, earnings, jpx, page, prices, published, watch
 
 # チャートに描く足の本数
 CHART_BARS = 52
@@ -23,7 +23,6 @@ CHART_BARS = 52
 # カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は週足で見る。
 # 日足などほかの足は、銘柄を押した先の株探で見る。日足は、週足を作るのと、決算の発表からの値動き・今の株価・売買代金に使う
 FRAMES = {"w": {"label": "週足", "ma": (13, 26, 52)}}
-TEMPLATE = Path(__file__).with_name("gallery_template.html")
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "site" / "index.html"
 # 米国株の業種は Yahoo のセクター（11分類）を日本語にして出す。日本株は JPX の33業種をそのまま使う
 US_SECTORS = {
@@ -375,7 +374,7 @@ def main():
     # JSON を <script> に埋め込むので、"</" で script が閉じないようにする
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", payload).replace("__FIREBASE_CONFIG__", watch.firebase_config()), encoding="utf-8")
+    page.write(out, payload)
     for market, label in [("jp", "日本株"), ("us", "米国株")]:
         earn = data[market].get("earn") or {}
         print(f"{label}: 好決算 {len(earn.get('stocks', []))} 銘柄、改善 {len(earn.get('improve', []))} 銘柄")
