@@ -110,13 +110,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .pinned > .legend { grid-column: 2; grid-row: 2; align-self: start; }
   .pinned > #listhead { grid-column: 2; grid-row: 2; align-self: end; }
   .pinned > #hold, .pinned > #transfer { grid-column: 3; grid-row: 1 / 3; }
-  #transfer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); column-gap: 20px; row-gap: 6px; align-items: start; justify-items: start; }
-  #transfer > #cloudstate { grid-column: 1; grid-row: 1; }
-  #transfer > #connect, #transfer > #disconnect { grid-column: 1; grid-row: 2; }
-  #transfer > p.local { grid-column: 2; grid-row: 1; }
-  #transfer > #copysync { grid-column: 2; grid-row: 2; }
-  #transfer > #syncform { grid-column: 2; grid-row: 3; }
-  #transfer > #notice { grid-column: 1 / 3; grid-row: 4; }
 }
 @media (max-width: 640px), (max-height: 620px) {
   .pinned { display: contents; }
@@ -244,6 +237,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   background: var(--surface);
   font-size: 0.8125rem;
 }
+.empty .loginbtn { margin-left: 10px; appearance: none; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 0.8125rem; }
 .transfer p { margin: 0; color: var(--muted); font-size: 0.75rem; line-height: 1.6; overflow-wrap: anywhere; }
 .card .nm { min-width: 0; display: flex; align-items: baseline; gap: 6px; }
 .card .since { margin-top: 2px; font-family: var(--font-num); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -287,7 +281,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   <div class="stack" id="hold" hidden>
     <form class="transfer" id="holdform">
       <div class="holdadd">
-        <input id="holdcode" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" aria-label="持っている銘柄のコード" placeholder="この端末に足す（例: 7203 AAPL）">
+        <input id="holdcode" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" aria-label="持っている銘柄のコード" placeholder="銘柄を足す（例: 7203 AAPL）">
         <button type="submit">足す</button>
       </div>
       <p id="holdnotice" aria-live="polite"></p>
@@ -300,12 +294,6 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     <p id="cloudstate"></p>
     <button type="button" id="connect" hidden>Google でログイン</button>
     <button type="button" id="disconnect" hidden>ログアウト</button>
-    <p class="local">ログインせずにそろえるときは「写す」で出た文字を、もう一方の端末の欄に貼って「合流」。</p>
-    <button type="button" class="local" id="copysync">この端末の☆と持ち株を写す</button>
-    <form class="holdadd local" id="syncform">
-      <input id="synccode" type="text" autocomplete="off" aria-label="ほかの端末で写した文字" placeholder="ほかの端末で写した文字を貼る（PG1:…）">
-      <button type="submit">合流</button>
-    </form>
     <p id="notice" aria-live="polite"></p>
   </div>
   </div>
@@ -382,59 +370,35 @@ function freshCrosses(market, code) {
 }
 const crossBadges = (market, code) => freshCrosses(market, code).map((c) =>
   `<span class="badge ${c.up ? "cu" : "cd"}">${FRAMES[c.frame].name} ${c.up ? "上抜け" : "下抜け"}${c.ago ? `（${c.ago}${FRAMES[c.frame].ago}）` : ""}</span>`).join("");
-// 持ち株と注目は、watch.json の共通の一覧（どの端末にも出る。DATA[市場].shared）に、この端末での足し外しを重ねて出す。
-// この端末の分はブラウザに保存する: 足した銘柄（favorites-v1・holdings-v1）と、共通の一覧から外した銘柄（hidden-v1）。
-// 共通の一覧を変えるときは、Claude に伝えて watch.json を書き換えてもらう
-const FAV_KEY = "favorites-v1", HOLD_KEY = "holdings-v1", HIDDEN_KEY = "hidden-v1";
-const loadList = (key, empty) => { try { return JSON.parse(localStorage.getItem(key)) || empty; } catch { return empty; } };
-let favs = loadList(FAV_KEY, []), holds = loadList(HOLD_KEY, []), hiddenShared = loadList(HIDDEN_KEY, { fav: [], hold: [] });
-const saveLists = () => {
-  try {
-    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
-    localStorage.setItem(HOLD_KEY, JSON.stringify(holds));
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify(hiddenShared));
-  } catch {}
-};
-const SHARED = { fav: [], hold: [] };
+// 持ち株と注目は、Google でログインしたクラウドの一覧（1つだけ）を、どの端末でもそのまま出す。端末ごとには持たない。
+// ログインしていない端末では出さず、ログインのボタンを出す
+const SHARED = { fav: [], hold: [] };  // ログイン中のクラウドの一覧（{market, code} と {market, code, price, from}）
+// watch.json の一覧（DATA[市場].shared）。クラウドに一覧がまだ無い Google アカウントで初めてログインしたときだけ、最初の中身にする
+const PAGE_SHARED = { fav: [], hold: [] };
 for (const market of ["jp", "us"]) {
   const lists = DATA[market].shared || {};
-  SHARED.hold.push(...(lists.hold || []).map((code) => ({ market, code })));
-  SHARED.fav.push(...(lists.fav || []).map((f) => ({ market, ...f })));
+  PAGE_SHARED.hold.push(...(lists.hold || []).map((code) => ({ market, code })));
+  PAGE_SHARED.fav.push(...(lists.fav || []).map((f) => ({ market, ...f })));
 }
 const sameStock = (market, code) => (x) => x.market === market && x.code === code;
-const listKey = (market, code) => `${market}|${code}`;
-const isShared = (kind, market, code) => SHARED[kind].some(sameStock(market, code));
-const isHidden = (kind, market, code) => hiddenShared[kind].includes(listKey(market, code));
-// 注目は、この端末で足した銘柄（新しく付けた順）の後ろに共通の銘柄。持ち株は、共通の銘柄の後ろにこの端末で足した銘柄
-const allFavs = () => cloudUser ? SHARED.fav.slice() : [...favs.filter((f) => !isShared("fav", f.market, f.code)), ...SHARED.fav.filter((f) => !isHidden("fav", f.market, f.code))];
-const allHolds = () => cloudUser ? SHARED.hold.slice() : [...SHARED.hold.filter((h) => !isHidden("hold", h.market, h.code)), ...holds.filter((h) => !isShared("hold", h.market, h.code))];
+const allFavs = () => (cloudUser ? SHARED.fav.slice() : []);
+const allHolds = () => (cloudUser ? SHARED.hold.slice() : []);
 const favOf = (market, code) => allFavs().find(sameStock(market, code));
 const hasHold = (market, code) => allHolds().some(sameStock(market, code));
-// 足す（on）・外す。共通の一覧の銘柄は、この端末で隠す・隠すのをやめる
+// 足す（on）・外す。ログインしていなければ、ログインを促すだけで何もしない（false を返す）
 function setListed(kind, market, code, on, entry) {
-  if (cloudUser) return setCloud(kind, market, code, on, entry);
-  if (isShared(kind, market, code)) {
-    hiddenShared[kind] = hiddenShared[kind].filter((k) => k !== listKey(market, code));
-    if (!on) hiddenShared[kind].push(listKey(market, code));
-  } else if (kind === "fav") {
-    favs = favs.filter((x) => !sameStock(market, code)(x));
-    if (on) favs.unshift(entry);
-  } else {
-    holds = holds.filter((x) => !sameStock(market, code)(x));
-    if (on) holds.push(entry);
-  }
-  saveLists();
+  if (!cloudUser) { askLogin(); return false; }
+  setCloud(kind, market, code, on, entry);
+  return true;
 }
 let notice = "", holdNotice = "";
 
 // Google でログインすると、☆と持ち株を Firebase（Firestore の users/{ログインした人の id}）に置き、どの端末でも同じものがすぐ出る。
 // 中身は watch.json と同じ形（{hold: {jp: [コード]}, fav: {jp: [{code, price, from}]}}）。
-// 初めてログインしたときは、その端末で見えていた☆と持ち株（共通の一覧＋その端末だけの分）をそのまま入れる。
-// ログインしていない端末は今まで通り（watch.json の共通の一覧＋その端末だけの分）
+// クラウドに一覧がまだ無い Google アカウントで初めてログインしたときは、watch.json の一覧を最初の中身にする
 const FIREBASE_CONFIG = __FIREBASE_CONFIG__;
 const FIREBASE_VERSION = "10.12.2";
 let cloud = null, cloudUser = null, cloudRef = null, cloudStop = null;
-const PAGE_SHARED = { fav: SHARED.fav.slice(), hold: SHARED.hold.slice() };  // ログアウトしたら、ページに入っていた共通の一覧に戻す
 // watch.json の中身（{hold: {jp: [コード]}, fav: {jp: [{code, price, from}]}}）と SHARED を行き来する
 const toShared = (w) => {
   SHARED.fav.length = 0; SHARED.hold.length = 0;
@@ -474,13 +438,6 @@ const normalizeWatch = (w) => {
   }
   return out;
 };
-// 今この端末で見えている☆と持ち株（初めてログインしたときに入れる分）
-const viewedWatch = () => {
-  const w = { hold: { jp: [], us: [] }, fav: { jp: [], us: [] } };
-  for (const h of allHolds()) w.hold[h.market].push(h.code);
-  for (const f of allFavs()) w.fav[f.market].push({ code: f.code, price: Number(f.price) || 0, from: f.from || f.added || "" });
-  return w;
-};
 async function loadFirebase() {
   if (cloud) return cloud;
   const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}`;
@@ -498,18 +455,18 @@ function startCloud() {
       cloudUser = user;
       if (!user) {
         cloudRef = null;
-        SHARED.fav.splice(0, Infinity, ...PAGE_SHARED.fav);
-        SHARED.hold.splice(0, Infinity, ...PAGE_SHARED.hold);
+        SHARED.fav.length = 0; SHARED.hold.length = 0;
         render();
         return;
       }
       cloudRef = c.S.doc(c.db, "users", user.uid);
       cloudStop = c.S.onSnapshot(cloudRef, (snap) => {
         if (!snap.exists()) {
-          const w = viewedWatch();
+          const w = { hold: { jp: [], us: [] }, fav: { jp: [], us: [] } };
+          for (const h of PAGE_SHARED.hold) w.hold[h.market].push(h.code);
+          for (const f of PAGE_SHARED.fav) w.fav[f.market].push({ code: f.code, price: Number(f.price) || 0, from: f.from || "" });
           toShared(w);
           c.S.setDoc(cloudRef, w).catch(cloudFailed);
-          notice = "ログインしました。この端末の☆と持ち株を入れました。ほかの端末でも同じ Google アカウントでログインしてください。";
         } else {
           toShared(normalizeWatch(snap.data()));
         }
@@ -536,6 +493,12 @@ function setCloud(kind, market, code, on, entry) {
   applyChange(w, kind, market, code, on, entry);
   toShared(w);
   cloud.S.setDoc(cloudRef, w).catch(cloudFailed);
+}
+// ログインしていないときに☆・足す・× を押したら、ログインを促す
+function askLogin() {
+  notice = holdNotice = "☆と持ち株は、Google でログインすると使えます（どの端末でも同じ一覧が出ます）。";
+  render();
+  signIn();
 }
 async function signIn() {
   try {
@@ -613,6 +576,7 @@ function loadStock(market, code) {
 }
 // コード（空白や読点で区切って複数可）を足す。全角は半角に、小文字は大文字にそろえ、日本株 → 米国株の順に探す
 function addHolds(text) {
+  if (!cloudUser) { askLogin(); return false; }
   const codes = text.normalize("NFKC").toUpperCase().split(/[\s,、]+/).filter(Boolean);
   const added = [], dup = [], missing = [];
   for (const code of codes) {
@@ -655,13 +619,14 @@ function renderHold() {
     : "";
   document.getElementById("holdgrid").innerHTML = holds.length
     ? rows.map((r) => ownCard(r.h.market, r.h.code, { drop: true })).join("")
-    : `<p class="empty">持っている銘柄のコードを入れて「足す」を押すと、ここに並びます。</p>`;
+    : cloudUser ? `<p class="empty">持っている銘柄のコードを入れて「足す」を押すと、ここに並びます。</p>`
+      : `<p class="empty">持ち株は、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
   document.getElementById("holdnotice").textContent = holdNotice;
 }
 
 function toggleFav(market, code) {
   const on = !favOf(market, code);
-  setListed("fav", market, code, on, { market, code, price: priceOf(market, code), from: today(), added: today() });
+  if (!setListed("fav", market, code, on, { market, code, price: priceOf(market, code), from: today(), added: today() })) return;
   notice = `${code} を注目${on ? "に入れました" : "から外しました"}。`;
   render();
 }
@@ -780,10 +745,10 @@ function render() {
   const canLogin = Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey);
   document.getElementById("cloudstate").textContent = cloudUser
     ? `${cloudUser.email || "Google アカウント"} でログイン中。☆と持ち株は全部の端末で同じです。`
-    : canLogin ? "Google でログインすると、☆と持ち株が全部の端末で同じになります。" : "";
+    : canLogin ? "Google でログインすると、☆と持ち株が出ます（どの端末でも同じ一覧）。" : "";
   document.getElementById("connect").hidden = !canLogin || Boolean(cloudUser);
   document.getElementById("disconnect").hidden = !cloudUser;
-  document.querySelectorAll("#transfer .local").forEach((el) => { el.hidden = Boolean(cloudUser); });
+  document.getElementById("holdform").hidden = !cloudUser;
   document.getElementById("notice").textContent = notice;
   const lines = FRAMES[state.frame].ma;
   document.getElementById("legend").innerHTML =
@@ -846,7 +811,8 @@ function render() {
     head.innerHTML = favs.length ? `<strong>${favs.length}銘柄</strong>注目中${crossed ? `・平均線の抜け ${crossed}` : ""}` : "";
     grid.innerHTML = favs.length
       ? favs.map((f) => ownCard(f.market, f.code, { since: true }, f)).join("")
-      : `<p class="empty">カードの☆を押すと、ここに残せます。</p>`;
+      : cloudUser ? `<p class="empty">カードの☆を押すと、ここに残せます。</p>`
+        : `<p class="empty">☆を付けた銘柄は、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
     document.getElementById("more").hidden = true;
   }
 }
@@ -855,53 +821,16 @@ document.querySelector("main").addEventListener("click", (e) => {
   const b = e.target.closest(".star:not(.drop)");
   if (b) toggleFav(b.dataset.favMarket, b.dataset.code);
   const drop = e.target.closest(".drop");
-  if (drop) {
-    setListed("hold", drop.dataset.holdMarket, drop.dataset.code, false);
+  if (drop && setListed("hold", drop.dataset.holdMarket, drop.dataset.code, false)) {
     holdNotice = `${drop.dataset.code} を外しました。`;
     render();
   }
+  if (e.target.closest(".loginbtn")) signIn();
 });
-// 端末どうしで☆と持ち株をそろえる。この端末で足した分を「PG1:」で始まる文字にして写し、もう一方の端末に貼って合流する。
-// 合流は足すだけで、消すことはしない（両方の端末の☆と持ち株を合わせたものになる）
-const SYNC_PREFIX = "PG1:";
-const syncCode = () => SYNC_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify({ fav: favs, hold: holds }))));
-function mergeSync(text) {
-  const raw = text.trim();
-  if (!raw.startsWith(SYNC_PREFIX)) return [false, "写した文字ではないようです（PG1: で始まる文字を貼ってください）。"];
-  let data;
-  try { data = JSON.parse(decodeURIComponent(escape(atob(raw.slice(SYNC_PREFIX.length))))); } catch { return [false, "文字が途中で切れているようです。もう一度写して貼ってください。"]; }
-  let addedFav = 0, addedHold = 0;
-  for (const f of (data.fav || []).slice().reverse()) {  // 新しく付けた順を保つため、古い方から足す
-    if (f && f.market && f.code && !favOf(f.market, f.code)) { setListed("fav", f.market, f.code, true, f); addedFav++; }
-  }
-  for (const h of data.hold || []) {
-    if (h && h.market && h.code && !hasHold(h.market, h.code)) { setListed("hold", h.market, h.code, true, { market: h.market, code: h.code }); addedHold++; }
-  }
-  return [true, addedFav || addedHold
-    ? `☆を${addedFav}銘柄、持ち株を${addedHold}銘柄足しました。`
-    : "足す銘柄はありませんでした（もう全部そろっています）。"];
-}
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("disconnect").addEventListener("click", () => {
   if (!confirm("この端末でログアウトしますか？（ほかの端末とクラウドの☆はそのまま残ります）")) return;
   cloud.A.signOut(cloud.auth).then(() => { notice = "ログアウトしました。"; render(); });
-});
-document.getElementById("copysync").addEventListener("click", () => {
-  const code = syncCode();
-  const input = document.getElementById("synccode");
-  const done = () => { notice = "写しました。もう一方の端末で、この下の欄に貼って「合流」を押してください。"; render(); };
-  const fallback = () => { input.value = code; input.select(); notice = "下の欄の文字を全部選んでコピーし、もう一方の端末に貼ってください。"; render(); };
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, fallback);
-  else fallback();
-});
-document.getElementById("syncform").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const input = document.getElementById("synccode");
-  if (!input.value.trim()) return;
-  const [ok, message] = mergeSync(input.value);
-  notice = message;
-  if (ok) input.value = "";
-  render();
 });
 document.getElementById("holdform").addEventListener("submit", (e) => {
   e.preventDefault();
