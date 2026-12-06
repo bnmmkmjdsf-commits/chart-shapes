@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import cross, earnings, jpx, page, prices, published, watch
+from . import cross, earnings, jpx, page, prices, published
 
 # チャートに描く足の本数
 CHART_BARS = 52
@@ -370,7 +370,7 @@ def main():
             print(f"{market}: 公開中のページのデータを使います")
             data[market] = keep[market]
     for market in data:
-        data[market]["shared"] = watch.shared(market)  # 持ち株と注目は、株価を取り直さない市場のぶんも、いつも今のファイルから入れる
+        data[market].pop("shared", None)  # 持ち株と注目はクラウド（Firebase）だけに置く。前の作りでページに入れていた一覧は捨てる
     # JSON を <script> に埋め込むので、"</" で script が閉じないようにする
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out.parent.mkdir(parents=True, exist_ok=True)

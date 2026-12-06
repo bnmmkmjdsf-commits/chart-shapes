@@ -7,6 +7,10 @@
 <meta name="robots" content="noindex">
 <title>PEREGRAPH</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- ☆と持ち株のクラウド（Firebase）の部品を早めに読み始める（開いた直後の「読み込み中」を短くする） -->
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+JP:wght@400;600&display=swap">
 <style>
@@ -373,33 +377,35 @@ const crossBadges = (market, code) => freshCrosses(market, code).map((c) =>
 // 持ち株と注目は、Google でログインしたクラウドの一覧（1つだけ）を、どの端末でもそのまま出す。端末ごとには持たない。
 // ログインしていない端末では出さず、ログインのボタンを出す
 const SHARED = { fav: [], hold: [] };  // ログイン中のクラウドの一覧（{market, code} と {market, code, price, from}）
-// watch.json の一覧（DATA[市場].shared）。クラウドに一覧がまだ無い Google アカウントで初めてログインしたときだけ、最初の中身にする
-const PAGE_SHARED = { fav: [], hold: [] };
-for (const market of ["jp", "us"]) {
-  const lists = DATA[market].shared || {};
-  PAGE_SHARED.hold.push(...(lists.hold || []).map((code) => ({ market, code })));
-  PAGE_SHARED.fav.push(...(lists.fav || []).map((f) => ({ market, ...f })));
-}
 const sameStock = (market, code) => (x) => x.market === market && x.code === code;
 const allFavs = () => (cloudUser ? SHARED.fav.slice() : []);
 const allHolds = () => (cloudUser ? SHARED.hold.slice() : []);
 const favOf = (market, code) => allFavs().find(sameStock(market, code));
 const hasHold = (market, code) => allHolds().some(sameStock(market, code));
-// 足す（on）・外す。ログインしていなければ、ログインを促すだけで何もしない（false を返す）
+// 足す（on）・外す。読み込み中は何もしない。ログインしていなければ、ログインを促すだけ（どちらも false を返す）
 function setListed(kind, market, code, on, entry) {
+  if (cloudLoading()) { notice = holdNotice = "読み込み中です。少しだけ待ってから、もう一度押してください。"; render(); return false; }
   if (!cloudUser) { askLogin(); return false; }
-  setCloud(kind, market, code, on, entry);
-  return true;
+  return setCloud(kind, market, code, on, entry);
 }
 let notice = "", holdNotice = "";
 
-// Google でログインすると、☆と持ち株を Firebase（Firestore の users/{ログインした人の id}）に置き、どの端末でも同じものがすぐ出る。
-// 中身は watch.json と同じ形（{hold: {jp: [コード]}, fav: {jp: [{code, price, from}]}}）。
-// クラウドに一覧がまだ無い Google アカウントで初めてログインしたときは、watch.json の一覧を最初の中身にする
+// ☆と持ち株は Firebase（Firestore の users/{ログインした人の id}）の1つの文書だけが正しい中身で、どの端末もそれを見に行くだけ（Claude と同じ）。
+// 中身の形は {hold: {jp: [コード], us: [...]}, fav: {jp: [{code, price, from}], us: [...]}}。
+// ・出すのは、サーバーから届いた中身だけ（電波が悪いときにブラウザに残った古い中身は出さない）。届くまでは「読み込み中」
+// ・保存は、サーバーの最新の中身に1つの変更を当てて書く（ほかの端末の変更を消さない。電波が無ければ失敗して、元に戻して知らせる）
+// ・一覧がまだ無いアカウントは、空の一覧から始まる（勝手に中身を入れない）
 const FIREBASE_CONFIG = __FIREBASE_CONFIG__;
 const FIREBASE_VERSION = "10.12.2";
 let cloud = null, cloudUser = null, cloudRef = null, cloudStop = null;
-// watch.json の中身（{hold: {jp: [コード]}, fav: {jp: [{code, price, from}]}}）と SHARED を行き来する
+let authKnown = false;    // ログインしているかどうかが分かったら true
+let cloudReady = false;   // ログイン中で、クラウドの中身がサーバーから届いたら true
+let serverWatch = null;   // 最後にサーバーから届いた中身（保存に失敗したら、これに戻す）
+let readyTimer = null;
+const canLogin = () => Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey);
+// 読み込み中（ログインの確かめか、クラウドの中身がまだ届いていない）
+const cloudLoading = () => canLogin() && (!authKnown || (Boolean(cloudUser) && !cloudReady));
+// クラウドの中身（{hold, fav}）と SHARED を行き来する
 const toShared = (w) => {
   SHARED.fav.length = 0; SHARED.hold.length = 0;
   for (const market of ["jp", "us"]) {
@@ -407,7 +413,7 @@ const toShared = (w) => {
     SHARED.fav.push(...((w.fav || {})[market] || []).map((f) => ({ market, ...f })));
   }
 };
-// 1つの変更を watch.json の中身に当てる。注目は新しく付けた順で、先頭の指数（日付が無い）のすぐ後ろに入れる
+// 1つの変更をクラウドの中身に当てる。注目は新しく付けた順で、先頭の指数（日付が無い）のすぐ後ろに入れる
 function applyChange(w, kind, market, code, on, entry) {
   if (kind === "hold") {
     w.hold[market] = w.hold[market].filter((c) => c !== code);
@@ -448,33 +454,33 @@ async function loadFirebase() {
   return cloud;
 }
 function startCloud() {
-  if (!FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey) return;
+  if (!canLogin()) { authKnown = true; return; }
   loadFirebase().then((c) => {
     c.A.onAuthStateChanged(c.auth, (user) => {
       if (cloudStop) { cloudStop(); cloudStop = null; }
+      clearTimeout(readyTimer);
+      authKnown = true;
       cloudUser = user;
-      if (!user) {
-        cloudRef = null;
-        SHARED.fav.length = 0; SHARED.hold.length = 0;
-        render();
-        return;
-      }
+      cloudReady = false;
+      serverWatch = null;
+      SHARED.fav.length = 0; SHARED.hold.length = 0;
+      if (!user) { cloudRef = null; render(); return; }
       cloudRef = c.S.doc(c.db, "users", user.uid);
-      cloudStop = c.S.onSnapshot(cloudRef, (snap) => {
-        if (!snap.exists()) {
-          const w = { hold: { jp: [], us: [] }, fav: { jp: [], us: [] } };
-          for (const h of PAGE_SHARED.hold) w.hold[h.market].push(h.code);
-          for (const f of PAGE_SHARED.fav) w.fav[f.market].push({ code: f.code, price: Number(f.price) || 0, from: f.from || "" });
-          toShared(w);
-          c.S.setDoc(cloudRef, w).catch(cloudFailed);
-        } else {
-          toShared(normalizeWatch(snap.data()));
-        }
+      cloudStop = c.S.onSnapshot(cloudRef, { includeMetadataChanges: true }, (snap) => {
+        if (snap.metadata.fromCache) return;  // サーバーから届いた中身だけを出す
+        serverWatch = normalizeWatch(snap.exists() ? snap.data() : {});
+        toShared(serverWatch);
+        cloudReady = true;
+        clearTimeout(readyTimer);
         render();
       }, cloudFailed);
+      // しばらく届かないときは知らせる（電波が無い・弱いなど）
+      readyTimer = setTimeout(() => {
+        if (cloudUser && !cloudReady) { notice = holdNotice = "クラウドにつながりません。電波を確かめてください（つながれば自動で出ます）。"; render(); }
+      }, 10000);
       render();
     });
-  }).catch(() => { notice = "ログインの仕組みを読み込めませんでした。通信を確かめて開き直してください。"; render(); });
+  }).catch(() => { authKnown = true; notice = "ログインの仕組みを読み込めませんでした。通信を確かめて開き直してください。"; render(); });
 }
 // 保存・読み込みに失敗したとき、理由（Firestore の code）と、Firebase の画面で直す場所を出す
 function cloudFailed(error) {
@@ -485,14 +491,22 @@ function cloudFailed(error) {
     "failed-precondition": "Firebase の「Firestore Database」で「データベースの作成」をしてください。",
   }[code] || "通信を確かめて、もう一度押してください。";
   notice = holdNotice = `保存・読み込みができませんでした（${code}）。${fix}`;
+  if (serverWatch) toShared(serverWatch);  // 画面を、サーバーにある中身に戻す
   render();
 }
-// ログイン中の足し外し。画面はすぐ変え、Firebase に丸ごと保存する（ほかの端末にはすぐ届く）
+// ログイン中の足し外し。画面はすぐ変え、保存はサーバーの最新の中身に同じ変更を当てて書く（ほかの端末にはすぐ届く）
 function setCloud(kind, market, code, on, entry) {
   const w = sharedWatch();
   applyChange(w, kind, market, code, on, entry);
   toShared(w);
-  cloud.S.setDoc(cloudRef, w).catch(cloudFailed);
+  const ref = cloudRef;
+  cloud.S.runTransaction(cloud.db, async (tx) => {
+    const snap = await tx.get(ref);
+    const latest = normalizeWatch(snap.exists() ? snap.data() : {});
+    applyChange(latest, kind, market, code, on, entry);
+    tx.set(ref, latest);
+  }).catch(cloudFailed);
+  return true;
 }
 // ログインしていないときに☆・足す・× を押したら、ログインを促す
 function askLogin() {
@@ -617,7 +631,7 @@ function renderHold() {
   document.getElementById("holdhead").innerHTML = holds.length
     ? `<strong>${holds.length}銘柄</strong>${crossed ? `平均線の抜け ${crossed}` : "抜けたばかりの銘柄はありません"}`
     : "";
-  document.getElementById("holdgrid").innerHTML = holds.length
+  document.getElementById("holdgrid").innerHTML = cloudLoading() ? `<p class="empty">読み込み中…</p>` : holds.length
     ? rows.map((r) => ownCard(r.h.market, r.h.code, { drop: true })).join("")
     : cloudUser ? `<p class="empty">持っている銘柄のコードを入れて「足す」を押すと、ここに並びます。</p>`
       : `<p class="empty">持ち株は、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
@@ -727,8 +741,9 @@ function ownCard(market, code, opts = {}, known = {}) {
 function render() {
   document.querySelectorAll("[data-market]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.market === state.market)));
   const favs = allFavs(), holds = allHolds();
-  document.getElementById("tab-fav").textContent = favs.length ? `★ 注目 ${favs.length}` : "★ 注目";
-  document.getElementById("tab-hold").textContent = holds.length ? `持ち株 ${holds.length}` : "持ち株";
+  const loading = cloudLoading();
+  document.getElementById("tab-fav").textContent = loading ? "★ 注目 …" : favs.length ? `★ 注目 ${favs.length}` : "★ 注目";
+  document.getElementById("tab-hold").textContent = loading ? "持ち株 …" : holds.length ? `持ち株 ${holds.length}` : "持ち株";
   const sub = document.getElementById("sub");
   const head = document.getElementById("listhead");
   const grid = document.getElementById("grid");
@@ -742,13 +757,12 @@ function render() {
   document.getElementById("holdgrid").hidden = !isHold;
   grid.hidden = isHold;
   document.getElementById("transfer").hidden = !isFavTab;
-  const canLogin = Boolean(FIREBASE_CONFIG && FIREBASE_CONFIG.apiKey);
-  document.getElementById("cloudstate").textContent = cloudUser
-    ? `${cloudUser.email || "Google アカウント"} でログイン中。☆と持ち株は全部の端末で同じです。`
-    : canLogin ? "Google でログインすると、☆と持ち株が出ます（どの端末でも同じ一覧）。" : "";
-  document.getElementById("connect").hidden = !canLogin || Boolean(cloudUser);
+  document.getElementById("cloudstate").textContent = !authKnown && canLogin() ? "読み込み中…"
+    : cloudUser ? `${cloudUser.email || "Google アカウント"} でログイン中。☆と持ち株は、このアカウントでログインした全部の端末で同じです。`
+      : canLogin() ? "Google でログインすると、☆と持ち株が出ます（どの端末でも同じ一覧）。" : "";
+  document.getElementById("connect").hidden = !canLogin() || !authKnown || Boolean(cloudUser);
   document.getElementById("disconnect").hidden = !cloudUser;
-  document.getElementById("holdform").hidden = !cloudUser;
+  document.getElementById("holdform").hidden = !cloudUser || loading;
   document.getElementById("notice").textContent = notice;
   const lines = FRAMES[state.frame].ma;
   document.getElementById("legend").innerHTML =
@@ -809,7 +823,7 @@ function render() {
     sub.textContent = "☆を付けた注目の銘柄（新しく付けた順）";
     const crossed = favs.filter((f) => freshCrosses(f.market, f.code).length).length;
     head.innerHTML = favs.length ? `<strong>${favs.length}銘柄</strong>注目中${crossed ? `・平均線の抜け ${crossed}` : ""}` : "";
-    grid.innerHTML = favs.length
+    grid.innerHTML = loading ? `<p class="empty">読み込み中…</p>` : favs.length
       ? favs.map((f) => ownCard(f.market, f.code, { since: true }, f)).join("")
       : cloudUser ? `<p class="empty">カードの☆を押すと、ここに残せます。</p>`
         : `<p class="empty">☆を付けた銘柄は、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
