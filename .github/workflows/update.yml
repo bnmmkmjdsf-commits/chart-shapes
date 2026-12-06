@@ -5,11 +5,10 @@ on:
     # それぞれの市場が閉じた後に、その市場だけ取り直す（下の MARKETS で cron の文字列と見比べている）
     - cron: "0 22 * * 1-5"   # 日本時間 火〜土 7:00（米国市場の月〜金の終値のあと）→ 米国株
     - cron: "30 7 * * 1-5"   # 日本時間 月〜金 16:30（東証の終値のあと）→ 日本株
-  # watch.json（持ち株と注目）を main で変えたら、株価は取り直さず、見た目だけ作り直す（20秒ほど）。
-  # 新しく足した銘柄のチャートは、次の更新から出る
+  # firebase.json（Google ログインの設定）を main で変えたら、株価は取り直さず、見た目だけ作り直す（20秒ほど）。
   push:
     branches: [main]
-    paths: [watch.json, firebase.json]
+    paths: [firebase.json]
   workflow_dispatch:          # Actions の画面から手動でも動かせる（main 以外のブランチでは公開せず、試し用に作るだけ）
     inputs:
       reuse_data:
@@ -46,7 +45,7 @@ jobs:
           git clone -q --depth 1 -b gh-pages "https://github.com/${GITHUB_REPOSITORY}.git" site || mkdir -p site
           # やめたページ（チャート当てクイズ・ポートフォリオ・次のモデルナ探し）と、それ用のファイルは公開しない
           rm -rf site/.git site/quiz site/quiz.html site/portfolio.html site/shape.html site/s/*/_liquid.json
-      # 定期実行では inputs.reuse_data は空なので、いつも株価を取り直す（watch.json の変更で動いたときだけ取り直さない）
+      # 定期実行では inputs.reuse_data は空なので、いつも株価を取り直す（firebase.json の変更で動いたときだけ取り直さない）
       - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}
         run: pip install -r requirements.txt
       - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}

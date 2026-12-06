@@ -2,7 +2,6 @@
 
 見た目や文言だけを変えたときに、株価を取り直さずに済ませるためのもの（数十秒で終わる）。
 データの中身が変わる変更（条件や、ページに持たせる項目）には使えない。標準ライブラリだけで動く。
-持ち株と注目（watch.json）を入れ替えたときも、これで作り直せば反映される。
 
     python -m screener.retemplate --out site/index.html
 """
@@ -10,7 +9,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import page, published, watch
+from . import page, published
 
 
 
@@ -23,7 +22,7 @@ def main():
     for market in data:
         for old in ("frames", "top"):  # 前の形のページにあった抜けの一覧は、もう使わないので捨てる
             data[market].pop(old, None)
-        data[market]["shared"] = watch.shared(market)  # 持ち株と注目は、いつも今の watch.json から入れる
+        data[market].pop("shared", None)  # 持ち株と注目はクラウド（Firebase）だけに置く
     # JSON を <script> に埋め込むので、"</" で script が閉じないようにする
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out.parent.mkdir(parents=True, exist_ok=True)
