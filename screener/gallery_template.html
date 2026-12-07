@@ -186,6 +186,22 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .star[aria-pressed="true"] { color: var(--star); }
 .card .gone { margin: 8px 0 4px; color: var(--muted); font-size: 0.75rem; }
+/* ニュースタブ: 持ち株・注目の銘柄ごとの箱と、経済ニュースの一覧 */
+#news { display: flex; flex-direction: column; gap: 14px; }
+#news h2 { margin: 6px 0 0; font-size: 0.9375rem; }
+.newsbox { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.newsbox > .nh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.newsbox > .nh a { color: var(--fg); font-weight: 600; text-decoration: none; }
+.newsbox > .nh .meta { font-family: var(--font-num); font-size: 0.6875rem; color: var(--muted); }
+.newsbox details > summary { cursor: pointer; font-size: 0.8125rem; color: var(--accent); margin-top: 4px; }
+ul.news { list-style: none; margin: 0; padding: 0; }
+ul.news li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 0.875rem; line-height: 1.5; }
+ul.news li:first-child { border-top: none; }
+ul.news a { color: var(--fg); text-decoration: none; }
+ul.news a:hover { text-decoration: underline; }
+ul.news .ns { display: block; font-size: 0.75rem; color: var(--muted); }
+ul.news .badge { margin-right: 6px; padding: 0 6px; }
+ul.news li.mine { border-left: 3px solid var(--star); padding-left: 8px; }
 .empty { margin: 8px 0; color: var(--muted); font-size: 0.875rem; }
 .card .top, .card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .card .name { min-width: 0; font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -268,6 +284,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     <button type="button" role="tab" id="tab-earn" data-market="earn" aria-selected="false">業績</button>
     <button type="button" role="tab" id="tab-fav" data-market="fav" aria-selected="false">★ 注目</button>
     <button type="button" role="tab" id="tab-hold" data-market="hold" aria-selected="false">持ち株</button>
+    <button type="button" role="tab" id="tab-news" data-market="news" aria-selected="false">ニュース</button>
   </div>
 
   <div class="market" id="earnmarkets" role="tablist" aria-label="業績の市場" hidden>
@@ -302,6 +319,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   </div>
   </div>
 
+  <div id="news" hidden></div>
   <div class="grid" id="holdgrid" hidden></div>
   <div class="grid" id="grid"></div>
   <button type="button" id="more" hidden>もっと見る</button>
@@ -311,7 +329,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 <script>
 const DATA = __DATA__;
 const STEP = 20;
-// market は開いているタブ（rank が売買代金、earn が業績、fav が注目、hold が持ち株）。開いたときは、いちばん左の売買代金
+// market は開いているタブ（rank が売買代金、earn が業績、fav が注目、hold が持ち株、news がニュース）。開いたときは、いちばん左の売買代金
 // frame はカードのチャートの足。週足に決めている（日足などほかの足は、銘柄を押した先の株探で見る）
 // shape は業績タブで出す方（good が好決算、improve が改善）
 // earnMarket は業績タブで出す市場
@@ -322,7 +340,7 @@ let resumeY = 0;
 try {
   const saved = JSON.parse(sessionStorage.getItem(RESUME_KEY) || "null");
   sessionStorage.removeItem(RESUME_KEY);
-  if (saved && ["rank", "earn", "fav", "hold"].includes(saved.market)) {
+  if (saved && ["rank", "earn", "fav", "hold", "news"].includes(saved.market)) {
     state.market = saved.market;
     if (["jp", "us"].includes(saved.earnMarket)) state.earnMarket = saved.earnMarket;
     if (["good", "improve"].includes(saved.shape)) state.shape = saved.shape;
@@ -738,6 +756,86 @@ function ownCard(market, code, opts = {}, known = {}) {
   return card(market, s, { ...opts, own: true });
 }
 
+// ニュースタブ。経済ニュースは公開ページの news.json、持ち株・注目のニュースは Firestore の news/{ログインした人の id}
+// （本人だけが読める。中身は data 欄の JSON の文字で {updated, stocks: {"jp:7011": {name, kind, items}}}）。
+// どちらも GitHub Actions（news.yml）が1時間ごとに作る。タブを開いたときに読み、10分たっていたら読み直す
+const NEWS_TTL = 10 * 60 * 1000;
+const newsState = { general: null, generalAt: 0, mine: null, mineAt: 0, mineUid: null, error: "" };
+const agoText = (iso) => {
+  if (!iso) return "";
+  const min = Math.max(0, (Date.now() - new Date(iso).getTime()) / 60000);
+  if (min < 60) return `${Math.floor(min)}分前`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)}時間前`;
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+};
+function loadNews() {
+  const now = Date.now();
+  if (now - newsState.generalAt > NEWS_TTL) {
+    newsState.generalAt = now;
+    fetch(`news.json?t=${now}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .catch(() => ({ items: [] }))
+      .then((data) => { newsState.general = data; render(); });
+  }
+  const uid = cloudUser && cloudReady ? cloudUser.uid : null;
+  if (uid && (uid !== newsState.mineUid || now - newsState.mineAt > NEWS_TTL)) {
+    newsState.mineUid = uid;
+    newsState.mineAt = now;
+    cloud.S.getDocFromServer(cloud.S.doc(cloud.db, "news", uid))
+      .then((snap) => { newsState.mine = snap.exists() ? JSON.parse(snap.data().data || "{}") : {}; newsState.error = ""; })
+      .catch((error) => {
+        newsState.mine = {};
+        newsState.error = error && error.code === "permission-denied"
+          ? "持ち株のニュースを読む許可がありません。README の「ニュース」にある Firestore のルールを足してください。"
+          : "持ち株のニュースを読めませんでした。通信を確かめてください。";
+      })
+      .then(render);
+  }
+}
+const newsItem = (it, mine) => `<li${mine ? ' class="mine"' : ""}><a href="${esc(it.u)}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
+// 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
+const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")
+  .replace(/[,.]/g, " ").replace(/\b(Inc|Corp|Corporation|Co|Company|Ltd|plc|Holdings?|Group|Class [A-Z])\b/g, "").trim();
+function renderNews() {
+  loadNews();
+  const box = document.getElementById("news");
+  let html = "<h2>持ち株・注目のニュース</h2>";
+  const mine = newsState.mine || {}, stocks = mine.stocks || {};
+  if (cloudLoading()) html += `<p class="empty">読み込み中…</p>`;
+  else if (!cloudUser) html += `<p class="empty">持ち株と注目の銘柄のニュースは、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
+  else if (newsState.mine === null) html += `<p class="empty">読み込み中…</p>`;
+  else if (newsState.error) html += `<p class="empty">${esc(newsState.error)}</p>`;
+  else {
+    // いま登録している銘柄だけを、持ち株 → 注目の順に。それぞれ新しいニュースのある銘柄を先に
+    const keys = [...allHolds(), ...allFavs()].map((x) => `${x.market}:${x.code}`).filter((k, i, a) => a.indexOf(k) === i);
+    const latest = (k) => ((stocks[k] || {}).items || [])[0]?.d || "";
+    const holdKeys = new Set(allHolds().map((x) => `${x.market}:${x.code}`));
+    const order = keys.slice().sort((a, b) => (holdKeys.has(b) - holdKeys.has(a)) || latest(b).localeCompare(latest(a)));
+    const boxes = order.map((k) => {
+      const [market, code] = k.split(":"), s = stocks[k];
+      const items = (s && s.items) || [];
+      const list = items.length ? `<ul class="news">${items.slice(0, 3).map((it) => newsItem(it)).join("")}</ul>`
+        + (items.length > 3 ? `<details><summary>あと${items.length - 3}本</summary><ul class="news">${items.slice(3).map((it) => newsItem(it)).join("")}</ul></details>` : "")
+        : `<p class="empty">${s ? "直近2週間のニュースはありません。" : "次の更新（1時間ごと）で集めます。"}</p>`;
+      return `<div class="newsbox"><div class="nh"><a href="${esc(detailUrl(market, code))}" target="_blank" rel="noopener">${esc((s && s.name) || code)}</a><span class="meta">${esc(code)}・${holdKeys.has(k) ? "持ち株" : "注目"}</span></div>${list}</div>`;
+    });
+    html += boxes.length ? boxes.join("") : `<p class="empty">持ち株タブで銘柄を足すか、☆を付けると、ここにその銘柄のニュースが出ます。</p>`;
+    if (mine.updated) html += `<p class="listhead">${agoText(mine.updated)}に更新</p>`;
+  }
+  html += "<h2>経済ニュース</h2>";
+  const general = newsState.general;
+  if (!general) html += `<p class="empty">読み込み中…</p>`;
+  else if (!(general.items || []).length) html += `<p class="empty">経済ニュースを、いま読めていません。</p>`;
+  else {
+    // 持ち株・注目の銘柄名が見出しに入っていたら、印を付ける
+    const names = Object.values(stocks).map((s) => shortName(s.name)).filter((n) => n.length >= 2);
+    html += `<div class="newsbox"><ul class="news">${general.items.map((it) => newsItem(it, names.some((n) => it.t.includes(n)))).join("")}</ul></div>`;
+    if (general.updated) html += `<p class="listhead">${agoText(general.updated)}に更新${names.length ? "・黄色の線は持ち株・注目の銘柄が出てくるニュース" : ""}</p>`;
+  }
+  box.innerHTML = html;
+}
+
 function render() {
   document.querySelectorAll("[data-market]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.market === state.market)));
   const favs = allFavs(), holds = allHolds();
@@ -753,9 +851,12 @@ function render() {
   const isRank = state.market === "rank";
   document.getElementById("shapes").hidden = !isEarn;
   document.getElementById("earnmarkets").hidden = !isEarn && !isRank;  // 日本株・米国株の切り替えは、業績と売買代金で使う
+  const isNews = state.market === "news";
   document.getElementById("hold").hidden = !isHold;
   document.getElementById("holdgrid").hidden = !isHold;
-  grid.hidden = isHold;
+  document.getElementById("news").hidden = !isNews;
+  document.getElementById("legend").hidden = isNews;
+  grid.hidden = isHold || isNews;
   document.getElementById("transfer").hidden = !isFavTab;
   document.getElementById("cloudstate").textContent = !authKnown && canLogin() ? "読み込み中…"
     : cloudUser ? `${cloudUser.email || "Google アカウント"} でログイン中。☆と持ち株は、このアカウントでログインした全部の端末で同じです。`
@@ -774,6 +875,15 @@ function render() {
     grid.innerHTML = "";
     document.getElementById("more").hidden = true;
     renderHold();
+    return;
+  }
+
+  if (isNews) {
+    sub.textContent = "持ち株・注目の銘柄のニュースと、経済ニュース（1時間ごとに更新）";
+    head.innerHTML = "";
+    grid.innerHTML = "";
+    document.getElementById("more").hidden = true;
+    renderNews();
     return;
   }
 

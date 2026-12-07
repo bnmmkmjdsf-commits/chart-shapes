@@ -1,7 +1,7 @@
 # PEREGRAPH
 
 決算の良かった銘柄（業績タブ）を、日本株・米国株それぞれ週足のチャートで並べたページ。
-持っている銘柄の「持ち株」タブ、気になる銘柄の「★ 注目」タブもあり（どちらも Google でログインしたクラウドの一覧1つを、どの端末にも出す）。
+持っている銘柄の「持ち株」タブ、気になる銘柄の「★ 注目」タブ、そのニュースと経済ニュースをまとめた「ニュース」タブもあり（どちらも Google でログインしたクラウドの一覧1つを、どの端末にも出す）。
 無料のデータ（Yahoo Finance と JPX）だけで作り、GitHub Actions が平日に更新して GitHub Pages で公開している。
 
 https://bnmmkmjdsf-commits.github.io/chart-shapes/
@@ -50,6 +50,9 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+    match /news/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
   }
 }
 ```
@@ -91,6 +94,19 @@ iPhone の Safari などが、前に開いたページを読み直さずに出�
 - 改善: 赤字だが、1株利益が予想を10%以上上回り（赤字縮小にあたる）、発表から株価が5%以上上がり、かつ相場全体（ナスダック100）より5%以上大きく上がった銘柄
 - 予想が0.10ドルより小さい銘柄は外す（少しの差でも何百%にもなるため）
 - 米国株の更新（朝7:00）のときに GitHub Actions が読む。読めないときは4回まで読み直し、それでも駄目なら公開中のページの分を残す（ほかは止まらない）
+
+## ニュースタブ
+
+`.github/workflows/news.yml` が1時間ごと（毎時17分）に `screener/news.py` を動かす。株価の更新とは別の軽い作業（1〜2分）。
+
+- 経済ニュース: Google ニュース（ビジネス・米国株）、NHK（経済）、Yahoo!ニュース（経済）の RSS を、新しい順に80本まで（直近3日）。公開ページの `news.json` に置き、ページはニュースタブを開いたときだけ読む（ほかのタブは重くならない）
+- 持ち株・注目のニュース: Firestore の `users/` を読み、銘柄ごとに Google ニュースの検索（日本株は社名、米国株は英語の社名。日本語の記事が少なければ英語の記事）と、日本株は適時開示（やのしんさんの TDnet の公開 API）を、直近14日で8本まで集める
+  - 持ち株が人に見えないよう、公開ページには置かず、本人だけが読める Firestore の `news/ログインした人のid` に書く（`data` 欄に JSON の文字で `{updated, stocks: {"jp:7011": {name, kind, items}}}`）
+  - Firestore を読み書きするため、Firebase のサービスアカウントの鍵（JSON）をリポジトリの Secrets の `FIREBASE_SERVICE_ACCOUNT` に入れる。無ければ経済ニュースだけ作る
+  - Firestore のルールに `news/{uid}` の読み取りを足す（上の「Firebase の設定」のルール）
+- 経済ニュースの見出しに持ち株・注目の銘柄名が出てくると、黄色の線で印を付ける
+- main 以外のブランチで `screener/news.py` などを変えて push すると、公開せずに試し、作った `news.json` を成果物（`news`）に残す（鍵は使わない）
+- 手動で動かすとき: `gh workflow run news.yml --ref main`
 
 ## 売買代金タブ
 
@@ -135,6 +151,7 @@ Windows のパス長制限を避けるため、仮想環境はプロジェクト
 | `screener/earnings.py`, `earnings.json` | 株探の決算速報（日本株）と Yahoo Finance の決算の予定表（米国株）から、業績の良い銘柄と悪い銘柄を拾う |
 | `screener/gallery.py`, `screener/gallery_template.html` | ページの書き出しと、ページの見た目 |
 | `screener/watch.py`, `firebase.json` | ページに埋め込む Firebase（Google ログインと☆・持ち株のクラウド）の設定 |
+| `screener/news.py`, `requirements-news.txt` | ニュースタブ（経済ニュースの news.json と、持ち株・注目のニュースの Firestore の news/{id}） |
 | `screener/page.py` | ページ（index.html）と version.json の書き出し |
 | `screener/published.py`, `screener/retemplate.py` | 公開中のページのデータを取り出す・それを使ってページだけ作り直す |
 
