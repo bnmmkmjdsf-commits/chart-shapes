@@ -202,6 +202,10 @@ ul.news a:hover { text-decoration: underline; }
 ul.news .ns { display: block; font-size: 0.75rem; color: var(--muted); }
 ul.news .badge { margin-right: 6px; padding: 0 6px; }
 ul.news li.mine { border-left: 3px solid var(--star); padding-left: 8px; }
+ul.news li { display: flex; gap: 8px; align-items: flex-start; }
+ul.news li > .nb { flex: 1; min-width: 0; }
+ul.news .clip { flex: none; appearance: none; border: none; background: none; padding: 0 2px; font-size: 1.125rem; line-height: 1.3; color: var(--muted); cursor: pointer; }
+ul.news .clip[aria-pressed="true"] { color: var(--star); }
 .empty { margin: 8px 0; color: var(--muted); font-size: 0.875rem; }
 .card .top, .card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .card .name { min-width: 0; font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -407,6 +411,9 @@ function setListed(kind, market, code, on, entry) {
   return setCloud(kind, market, code, on, entry);
 }
 let notice = "", holdNotice = "";
+// 保存したニュース（クラウドの文書の clip。[{t, u, s, d, at（保存した日時）}]、新しく保存した順）
+let clips = [];
+const CLIP_MAX = 300;
 
 // ☆と持ち株は Firebase（Firestore の users/{ログインした人の id}）の1つの文書だけが正しい中身で、どの端末もそれを見に行くだけ（Claude と同じ）。
 // 中身の形は {hold: {jp: [コード], us: [...]}, fav: {jp: [{code, price, from}], us: [...]}}。
@@ -482,11 +489,13 @@ function startCloud() {
       cloudReady = false;
       serverWatch = null;
       SHARED.fav.length = 0; SHARED.hold.length = 0;
+      clips = [];
       if (!user) { cloudRef = null; render(); return; }
       cloudRef = c.S.doc(c.db, "users", user.uid);
       cloudStop = c.S.onSnapshot(cloudRef, { includeMetadataChanges: true }, (snap) => {
         if (snap.metadata.fromCache) return;  // サーバーから届いた中身だけを出す
         serverWatch = normalizeWatch(snap.exists() ? snap.data() : {});
+        clips = Array.isArray((snap.exists() ? snap.data() : {}).clip) ? snap.data().clip : [];
         toShared(serverWatch);
         cloudReady = true;
         clearTimeout(readyTimer);
@@ -522,7 +531,7 @@ function setCloud(kind, market, code, on, entry) {
     const snap = await tx.get(ref);
     const latest = normalizeWatch(snap.exists() ? snap.data() : {});
     applyChange(latest, kind, market, code, on, entry);
-    tx.set(ref, latest);
+    tx.set(ref, latest, { merge: true });  // 保存したニュース（clip）など、ほかの欄は残す
   }).catch(cloudFailed);
   return true;
 }
@@ -793,14 +802,47 @@ function loadNews() {
       .then(render);
   }
 }
-const newsItem = (it, mine) => `<li${mine ? ' class="mine"' : ""}><a href="${esc(it.u)}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
+// ☆で保存・外す。保存は、サーバーの最新の中身に1つの変更を当てて書く（☆・持ち株と同じ考え方）
+const shownNews = new Map();  // 画面に出しているニュース（URL → 中身）。☆を押したときに中身を引く
+const isClipped = (u) => clips.some((c) => c.u === u);
+function toggleClip(u) {
+  if (cloudLoading()) return;
+  if (!cloudUser) { askLogin(); return; }
+  const it = shownNews.get(u) || clips.find((c) => c.u === u);
+  if (!it) return;
+  const on = !isClipped(u);
+  const apply = (list) => {
+    const rest = list.filter((c) => c.u !== u);
+    return on ? [{ t: it.t, u: it.u, s: it.s || "", d: it.d || "", ...(it.k ? { k: it.k } : {}), at: new Date().toISOString() }, ...rest].slice(0, CLIP_MAX) : rest;
+  };
+  const before = clips;
+  clips = apply(clips);
+  render();
+  const ref = cloudRef;
+  cloud.S.runTransaction(cloud.db, async (tx) => {
+    const snap = await tx.get(ref);
+    const list = snap.exists() && Array.isArray(snap.data().clip) ? snap.data().clip : [];
+    tx.set(ref, { clip: apply(list) }, { merge: true });
+  }).catch((error) => { clips = before; cloudFailed(error); });
+}
+const newsItem = (it, mine) => {
+  shownNews.set(it.u, it);
+  const on = isClipped(it.u);
+  return `<li${mine ? ' class="mine"' : ""}><span class="nb"><a href="${esc(it.u)}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></span><button type="button" class="clip" data-clip="${esc(it.u)}" aria-pressed="${on}" aria-label="${on ? "保存を外す" : "保存する"}">${on ? "★" : "☆"}</button></li>`;
+};
 // 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
 const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")
   .replace(/[,.]/g, " ").replace(/\b(Inc|Corp|Corporation|Co|Company|Ltd|plc|Holdings?|Group|Class [A-Z])\b/g, "").trim();
 function renderNews() {
   loadNews();
   const box = document.getElementById("news");
-  let html = "<h2>持ち株・注目のニュース</h2>";
+  let html = "";
+  if (cloudUser && clips.length) {
+    // 保存したニュース。最初は5本、残りは「あと○本」で開く
+    html += `<h2>保存したニュース（${clips.length}）</h2><div class="newsbox"><ul class="news">${clips.slice(0, 5).map((it) => newsItem(it)).join("")}</ul>`
+      + (clips.length > 5 ? `<details><summary>あと${clips.length - 5}本</summary><ul class="news">${clips.slice(5).map((it) => newsItem(it)).join("")}</ul></details>` : "") + `</div>`;
+  }
+  html += "<h2>持ち株・注目のニュース</h2>";
   const mine = newsState.mine || {}, stocks = mine.stocks || {};
   if (cloudLoading()) html += `<p class="empty">読み込み中…</p>`;
   else if (!cloudUser) html += `<p class="empty">持ち株と注目の銘柄のニュースは、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
@@ -833,7 +875,10 @@ function renderNews() {
     html += `<div class="newsbox"><ul class="news">${general.items.map((it) => newsItem(it, names.some((n) => it.t.includes(n)))).join("")}</ul></div>`;
     if (general.updated) html += `<p class="listhead">${agoText(general.updated)}に更新${names.length ? "・黄色の線は持ち株・注目の銘柄が出てくるニュース" : ""}</p>`;
   }
+  // 開いていた「あと○本」は、描き直しても開いたままにする
+  const open = [...box.querySelectorAll("details")].map((d) => d.open);
   box.innerHTML = html;
+  box.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
 }
 
 function render() {
@@ -950,6 +995,8 @@ document.querySelector("main").addEventListener("click", (e) => {
     render();
   }
   if (e.target.closest(".loginbtn")) signIn();
+  const clip = e.target.closest(".clip");
+  if (clip) toggleClip(clip.dataset.clip);
 });
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("disconnect").addEventListener("click", () => {
