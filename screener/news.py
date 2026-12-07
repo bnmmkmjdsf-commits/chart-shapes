@@ -36,13 +36,17 @@ GENERAL_COUNT = 80     # 経済ニュースに残す本数
 GENERAL_DAYS = 3       # 経済ニュースは直近3日
 STOCK_COUNT = 8        # 1銘柄に残す本数
 STOCK_DAYS = 14        # 銘柄のニュースは直近14日
-WAIT = 0.5             # 1回読むごとに待つ秒数（相手に負担をかけない）
+WAIT = 1               # 1回読むごとに待つ秒数（相手に負担をかけない）
 
 
 def _get(url):
-    res = requests.get(url, headers=HEADERS, timeout=30)
-    res.raise_for_status()
-    return res
+    """読みすぎで断られた（429）ときは、少し待って3回まで読み直す"""
+    for wait in (15, 30, 60, None):
+        res = requests.get(url, headers=HEADERS, timeout=30)
+        if res.status_code != 429 or wait is None:
+            res.raise_for_status()
+            return res
+        time.sleep(wait)
 
 
 def _date(text):
