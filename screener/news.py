@@ -218,8 +218,15 @@ def watched(doc):
 def main():
     parser = argparse.ArgumentParser(description="ニュースタブのデータを集める")
     parser.add_argument("--out", type=Path, required=True, help="経済ニュースを書き出す JSON のパス")
-    out = parser.parse_args().out
+    parser.add_argument("--sample", default="", help="試し用。銘柄のニュースを集めて出すだけ（例: jp:7011,us:NVDA）")
+    args = parser.parse_args()
+    out = args.out
     log = lambda s: print(s, flush=True)
+    for one in filter(None, args.sample.split(",")):
+        market, code = one.split(":")
+        name = _stock_name(market, code)
+        for it in stock_news(market, code, name, log):
+            log(f"  {code} {name} | {it['d']} | {it['s']} | {it['t']}")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     log("経済ニュースを集めています...")

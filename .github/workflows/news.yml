@@ -30,7 +30,9 @@ jobs:
       # 本人だけが読める Firestore の news/{id} に書くので、公開ページには出ない
       - env:
           FIREBASE_SERVICE_ACCOUNT: ${{ github.ref == 'refs/heads/main' && secrets.FIREBASE_SERVICE_ACCOUNT || '' }}
-        run: python -u -m screener.news --out news.json
+          # main 以外の試しでは、銘柄のニュースも集めてログに出す
+          SAMPLE: ${{ github.ref != 'refs/heads/main' && 'jp:7011,jp:268A,us:NVDA,us:AAPL' || '' }}
+        run: python -u -m screener.news --out news.json --sample "$SAMPLE"
       - name: 試し用の news.json を残す
         if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
