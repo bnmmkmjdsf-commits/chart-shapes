@@ -215,10 +215,14 @@ def _stock_files(info, frames, folder):
     for frame, bars in frames.items():
         for symbol, chart in _charts(frame, bars, symbols).items():
             stocks.setdefault(symbol, {})[frame] = chart
+    names = {}
     for symbol, charts in stocks.items():
         row = info.loc[symbol]
+        names[row["code"]] = row["name"] or row["code"]
         _write_stock(folder, row["code"],
                      {"name": row["name"] or row["code"], "sector": "" if pd.isna(row["sector"]) else row["sector"], **charts})
+    # ページの銘柄検索窓が使う、チャートのある全銘柄の {コード: 名前}（検索窓を使ったときだけ読む）
+    (folder / "_names.json").write_text(json.dumps(names, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return len(stocks)
 
 

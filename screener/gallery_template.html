@@ -206,6 +206,20 @@ ul.news li { display: flex; gap: 8px; align-items: flex-start; }
 ul.news li > .nb { flex: 1; min-width: 0; }
 ul.news .clip { flex: none; appearance: none; border: none; background: none; padding: 0 2px; font-size: 1.125rem; line-height: 1.3; color: var(--muted); cursor: pointer; }
 ul.news .clip[aria-pressed="true"] { color: var(--star); }
+/* 銘柄検索窓: 名前かコードの一部で探し、候補を選ぶとカード（チャート・☆）と「持ち株に足す」を出す */
+#search { position: relative; margin: 14px 0 4px; max-width: 460px; }
+#search input { width: 100%; box-sizing: border-box; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 0.9375rem; }
+#search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#searchlist { position: absolute; z-index: 20; left: 0; right: 0; margin: 4px 0 0; padding: 4px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); }
+#searchlist button { display: flex; gap: 10px; width: 100%; padding: 8px 14px; border: none; background: none; color: var(--fg); font: inherit; font-size: 0.875rem; text-align: left; cursor: pointer; }
+#searchlist button:hover, #searchlist button:focus-visible { background: var(--bg); }
+#searchlist .c { font-family: var(--font-num); color: var(--muted); min-width: 4.5em; }
+#searchlist .m { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
+#searchlist li.none { padding: 8px 14px; color: var(--muted); font-size: 0.8125rem; }
+#found { margin-bottom: 16px; }
+#found .acts { display: flex; gap: 8px; margin-top: 8px; }
+#found .acts button { appearance: none; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 0.8125rem; cursor: pointer; }
+#found .acts button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .empty { margin: 8px 0; color: var(--muted); font-size: 0.875rem; }
 .card .top, .card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .card .name { min-width: 0; font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -322,6 +336,12 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
     <p id="notice" aria-live="polite"></p>
   </div>
   </div>
+
+  <div id="search">
+    <input id="searchbox" type="search" autocomplete="off" aria-label="銘柄を探す" placeholder="銘柄を探す（名前かコード。例: トヨタ 7203 NVDA）">
+    <ul id="searchlist" hidden></ul>
+  </div>
+  <div class="grid" id="found" hidden></div>
 
   <div id="news" hidden></div>
   <div class="grid" id="holdgrid" hidden></div>
@@ -875,7 +895,56 @@ function renderNews() {
   box.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
 }
 
+// 銘柄検索窓。s/市場/_names.json（{コード: 名前}）を、検索窓を使ったときに1回だけ読む
+const names = { jp: null, us: null };
+let namesLoading = null, found = null;  // found は選んだ銘柄 {market, code}
+function loadNames() {
+  if (!namesLoading) namesLoading = Promise.all(["jp", "us"].map((m) =>
+    fetch(`s/${m}/_names.json?v=${DATA[m].built || ""}`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})).then((d) => { names[m] = d; })));
+  return namesLoading;
+}
+// 比べやすくそろえる（全角・半角、大文字・小文字、ひらがな → カタカナ、空白を無視）
+const fold = (t) => String(t).normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+function searchStocks(text) {
+  const q = fold(text);
+  if (!q) return [];
+  const hits = [];
+  for (const m of ["jp", "us"]) for (const [code, name] of Object.entries(names[m] || {})) {
+    const c = fold(code), n = fold(name);
+    const rank = c === q ? 0 : c.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) ? 3 : -1;
+    if (rank >= 0) hits.push({ market: m, code, name, rank });
+  }
+  return hits.sort((a, b) => a.rank - b.rank || a.code.length - b.code.length || a.code.localeCompare(b.code)).slice(0, 10);
+}
+async function showSearch() {
+  const box = document.getElementById("searchbox"), list = document.getElementById("searchlist");
+  const text = box.value;
+  if (!fold(text)) { list.hidden = true; return; }
+  if (!names.jp || !names.us) {
+    list.innerHTML = `<li class="none">読み込み中…</li>`;
+    list.hidden = false;
+    await loadNames();
+    if (box.value !== text) return;
+  }
+  const hits = searchStocks(text);
+  const ready = Object.keys(names.jp || {}).length + Object.keys(names.us || {}).length;
+  list.innerHTML = hits.length
+    ? hits.map((h) => `<li><button type="button" data-pick-market="${h.market}" data-code="${esc(h.code)}"><span class="c">${esc(h.code)}</span><span>${esc(h.name)}</span><span class="m">${h.market === "jp" ? "日本株" : "米国株"}</span></button></li>`).join("")
+    : `<li class="none">${ready ? "見つかりませんでした。" : "銘柄の一覧を準備中です（次の株価の更新で使えるようになります）。"}</li>`;
+  list.hidden = false;
+}
+function renderFound() {
+  const el = document.getElementById("found");
+  if (!found) { el.hidden = true; el.innerHTML = ""; return; }
+  const { market, code } = found;
+  const held = hasHold(market, code);
+  el.hidden = false;
+  el.innerHTML = `<div>${ownCard(market, code, {}, { name: (names[market] || {})[code] })}
+    <div class="acts"><button type="button" id="foundhold" class="${held ? "on" : ""}">${held ? "持ち株に入っています（外す）" : "持ち株に足す"}</button><button type="button" id="foundclose">閉じる</button></div></div>`;
+}
+
 function render() {
+  renderFound();
   document.querySelectorAll("[data-market]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.market === state.market)));
   const favs = allFavs(), holds = allHolds();
   const loading = cloudLoading();
@@ -989,10 +1058,26 @@ document.querySelector("main").addEventListener("click", (e) => {
     render();
   }
   if (e.target.closest(".loginbtn")) signIn();
+  const pick = e.target.closest("[data-pick-market]");
+  if (pick) {
+    found = { market: pick.dataset.pickMarket, code: pick.dataset.code };
+    document.getElementById("searchlist").hidden = true;
+    document.getElementById("searchbox").value = "";
+    render();
+    document.getElementById("found").scrollIntoView({ block: "nearest" });
+  }
+  if (e.target.closest("#foundclose")) { found = null; render(); }
+  if (e.target.closest("#foundhold") && found) {
+    const on = !hasHold(found.market, found.code);
+    if (setListed("hold", found.market, found.code, on)) render();
+  }
   const clip = e.target.closest(".clip");
   if (clip) toggleClip(clip.dataset.clip);
 });
 document.getElementById("connect").addEventListener("click", signIn);
+document.getElementById("searchbox").addEventListener("input", showSearch);
+document.getElementById("searchbox").addEventListener("focus", () => { loadNames(); showSearch(); });
+document.addEventListener("click", (e) => { if (!e.target.closest("#search")) document.getElementById("searchlist").hidden = true; });
 document.getElementById("disconnect").addEventListener("click", () => {
   if (!confirm("この端末でログアウトしますか？（ほかの端末とクラウドの☆はそのまま残ります）")) return;
   cloud.A.signOut(cloud.auth).then(() => { notice = "ログアウトしました。"; render(); });
