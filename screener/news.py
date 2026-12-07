@@ -32,8 +32,8 @@ FEEDS = [
     ("Yahoo!ニュース", "https://news.yahoo.co.jp/rss/categories/business.xml"),
     ("Google ニュース", "https://news.google.com/rss/search?q=%E7%B1%B3%E5%9B%BD%E6%A0%AA+when:1d&hl=ja&gl=JP&ceid=JP:ja"),
 ]
-GENERAL_COUNT = 80     # 経済ニュースに残す本数
-GENERAL_DAYS = 3       # 経済ニュースは直近3日
+GENERAL_COUNT = 30     # 経済ニュースに残す本数
+GENERAL_DAYS = 1       # 経済ニュースは直近1日
 STOCK_COUNT = 8        # 1銘柄に残す本数
 STOCK_DAYS = 14        # 銘柄のニュースは直近14日
 WAIT = 1               # 1回読むごとに待つ秒数（相手に負担をかけない）
