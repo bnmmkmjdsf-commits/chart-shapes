@@ -836,13 +836,7 @@ const shortName = (name) => String(name || "").replace(/株式会社|ホール�
 function renderNews() {
   loadNews();
   const box = document.getElementById("news");
-  let html = "";
-  if (cloudUser && clips.length) {
-    // 保存したニュース。最初は5本、残りは「あと○本」で開く
-    html += `<h2>保存したニュース（${clips.length}）</h2><div class="newsbox"><ul class="news">${clips.slice(0, 5).map((it) => newsItem(it)).join("")}</ul>`
-      + (clips.length > 5 ? `<details><summary>あと${clips.length - 5}本</summary><ul class="news">${clips.slice(5).map((it) => newsItem(it)).join("")}</ul></details>` : "") + `</div>`;
-  }
-  html += "<h2>持ち株・注目のニュース</h2>";
+  let html = "<h2>持ち株・注目のニュース</h2>";
   const mine = newsState.mine || {}, stocks = mine.stocks || {};
   if (cloudLoading()) html += `<p class="empty">読み込み中…</p>`;
   else if (!cloudUser) html += `<p class="empty">持ち株と注目の銘柄のニュースは、Google でログインすると出ます。<button type="button" class="loginbtn">Google でログイン</button></p>`;
