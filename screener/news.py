@@ -25,13 +25,24 @@ import requests
 
 PAGE_URL = "https://bnmmkmjdsf-commits.github.io/chart-shapes/"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; peregraph-news personal-research)"}
-# 経済ニュースの出どころ（名前, RSS の URL）
+# 経済ニュースの出どころ（名前, RSS の URL）。広く集めてから、信頼できる出どころに絞り、大事な話を上にする
 FEEDS = [
     ("Google ニュース", "https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSUwyMHZNRGx6TVdZU0FtcGhHZ0pLVUNnQVAB?hl=ja&gl=JP&ceid=JP:ja"),
     ("NHK", "https://www3.nhk.or.jp/rss/news/cat5.xml"),
     ("Yahoo!ニュース", "https://news.yahoo.co.jp/rss/categories/business.xml"),
-    ("Google ニュース", "https://news.google.com/rss/search?q=%E7%B1%B3%E5%9B%BD%E6%A0%AA+when:1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%97%A5%E7%B5%8C%E5%B9%B3%E5%9D%87%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%97%A5%E9%8A%80%20OR%20FRB%20OR%20%E9%95%B7%E6%9C%9F%E9%87%91%E5%88%A9%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E5%86%86%E7%9B%B8%E5%A0%B4%20OR%20%E7%82%BA%E6%9B%BF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E7%B1%B3%E5%9B%BD%E6%A0%AA%20OR%20%E3%83%80%E3%82%A6%20OR%20%E3%83%8A%E3%82%B9%E3%83%80%E3%83%83%E3%82%AF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%B1%BA%E7%AE%97%20OR%20%E6%A5%AD%E7%B8%BE%E4%BA%88%E6%83%B3%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
 ]
+# 信頼できる出どころ（記事の出どころの名前に、このどれかが入っていれば残す）。NHK と Yahoo!ニュース（編集部が選んだ記事）はそのまま残す
+TRUSTED = ["日本経済新聞", "日経", "ロイター", "Reuters", "Bloomberg", "ブルームバーグ", "NHK", "時事", "共同通信", "朝日新聞", "読売新聞",
+           "毎日新聞", "産経", "東洋経済", "ダイヤモンド", "株探", "ウォール・ストリート・ジャーナル", "WSJ", "日刊工業新聞", "QUICK",
+           "テレ東", "日テレ", "TBS", "ANN", "FNN", "Yahoo!ニュース", "東京新聞", "中日新聞", "フィナンシャル・タイムズ", "Forbes JAPAN",
+           "ITmedia", "日経クロステック", "モーニングスター", "ミンカブ", "トレーダーズ・ウェブ", "Investing.com"]
+# 大事な言葉。見出しに入っていると上に来る
+IMPORTANT = re.compile(r"日銀|FRB|利上げ|利下げ|金利|為替|円安|円高|円相場|日経平均|ダウ|ナスダック|S&P|GDP|雇用統計|CPI|物価|関税|原油|決算|最高益|上方修正|下方修正|政策|首相|大統領|財政|半導体")
 GENERAL_COUNT = 30     # 経済ニュースに残す本数
 GENERAL_DAYS = 1       # 経済ニュースは直近1日
 STOCK_COUNT = 8        # 1銘柄に残す本数
@@ -92,6 +103,41 @@ def _recent(items, days, count):
     return out[:count]
 
 
+def trusted(item):
+    return any(t in item["s"] for t in TRUSTED)
+
+
+def _bigrams(title):
+    t = re.sub(r"[\s　「」『』【】（）()、。・:：!！?？\-－—|｜]", "", title)
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _cluster(items):
+    """同じ話題の記事（見出しの2文字ずつの重なりが半分ほどあるもの）を1つにまとめる。
+    返すのは、まとめた記事ごとに、代表の1本（信頼できる出どころの、いちばん新しいもの）と、報じた出どころの数（n）"""
+    groups = []
+    for it in sorted(items, key=lambda x: x["d"] or "", reverse=True):
+        grams = _bigrams(it["t"])
+        for g in groups:
+            if grams and len(grams & g["grams"]) / len(grams | g["grams"]) >= 0.4:
+                g["items"].append(it)
+                break
+        else:
+            groups.append({"grams": grams, "items": [it]})
+    out = []
+    for g in groups:
+        best = next((it for it in g["items"] if trusted(it)), None)
+        if best:
+            out.append({**best, "n": len({it["s"] for it in g["items"]})})
+    return out
+
+
+def _score(item, now):
+    """大事さ。何社が報じたか（いちばん効く）、大事な言葉、新しさ"""
+    hours = (now - datetime.fromisoformat(item["d"].replace("Z", "+00:00"))).total_seconds() / 3600 if item["d"] else 24
+    return 3 * (item["n"] - 1) + 2 * min(3, len(IMPORTANT.findall(item["t"]))) + (2 if hours < 3 else 1 if hours < 8 else 0)
+
+
 def general_news(log):
     items = []
     for name, url in FEEDS:
@@ -102,7 +148,52 @@ def general_news(log):
         except Exception as e:  # 1つ読めなくても、ほかは出す
             log(f"  {name}: 読めませんでした（{e}）")
         time.sleep(WAIT)
-    return _recent(items, GENERAL_DAYS, GENERAL_COUNT)
+    since = (datetime.now(timezone.utc) - timedelta(days=GENERAL_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    items = [it for it in items if it["d"] and it["d"] >= since and not SPORTS.search(it["t"])]
+    now = datetime.now(timezone.utc)
+    clustered = sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)
+    log(f"  {len(items)} 本 → 話題 {len(clustered)} 個（信頼できる出どころのもの）")
+    return clustered[:GENERAL_COUNT]
+
+
+# 持ち株のテーマ。業種ごとに（見出し, 探す言葉）。探す言葉のどれかが見出しにある記事だけを残す。
+# ここに無い業種は、業種の名前で探す
+THEMES = {
+    "電気機器": ("半導体・電子部品", ["半導体", "電子部品"]), "非鉄金属": ("非鉄・資源", ["非鉄", "銅価格", "金価格", "レアメタル", "銅相場"]),
+    "機械": ("機械・防衛", ["工作機械", "建機", "防衛"]), "輸送用機器": ("自動車", ["自動車", "EV"]),
+    "陸運業": ("鉄道・運輸", ["鉄道", "運賃", "物流"]), "卸売業": ("商社", ["商社"]), "建設業": ("建設", ["ゼネコン", "建設"]),
+    "情報・通信業": ("通信・IT", ["通信", "生成AI", "データセンター"]), "サービス業": ("サービス・観光", ["インバウンド", "訪日客", "レジャー"]),
+    "食料品": ("食品", ["食品", "値上げ", "たばこ"]), "化学": ("化学・素材", ["化学", "素材"]), "医薬品": ("医薬品", ["製薬", "新薬", "医薬品"]),
+    "銀行業": ("銀行・金利", ["銀行", "利上げ", "長期金利"]), "精密機器": ("精密機器", ["光学", "医療機器", "精密機器"]),
+    "小売業": ("小売・消費", ["小売", "個人消費", "百貨店"]), "不動産業": ("不動産", ["不動産", "地価"]), "鉄鋼": ("鉄鋼", ["鉄鋼", "粗鋼"]),
+    "電気・ガス業": ("電力・エネルギー", ["電力", "原発", "LNG"]), "石油・石炭製品": ("エネルギー", ["原油", "石油"]),
+    "鉱業": ("資源", ["原油", "資源"]), "海運業": ("海運", ["海運"]), "空運業": ("航空", ["航空"]),
+    "証券、商品先物取引業": ("証券", ["証券"]), "保険業": ("保険", ["保険"]),
+    "テクノロジー": ("米ハイテク", ["半導体", "ハイテク", "生成AI"]), "通信サービス": ("米ネット・通信", ["SNS", "動画配信", "ネット広告"]),
+    "一般消費財": ("米消費", ["個人消費", "小売"]), "ヘルスケア": ("ヘルスケア", ["製薬", "新薬", "ヘルスケア"]),
+    "金融": ("米金融", ["米銀", "金融株"]), "エネルギー": ("エネルギー", ["原油", "天然ガス"]), "資本財": ("資本財", ["航空機", "防衛", "インフラ"]),
+}
+THEME_COUNT = 6
+
+
+def theme_of(sector):
+    if not sector or sector == "指数":
+        return None
+    return THEMES.get(sector, (sector, [sector]))
+
+
+def theme_news(label, words, log):
+    """テーマのニュース。直近1日で、見出しに探す言葉がある、信頼できる出どころの記事を、大事な順に"""
+    query = "(" + " OR ".join(f'"{w}"' for w in words) + ")"
+    try:
+        q = urllib.parse.quote(f"{query} when:1d")
+        items = parse_rss(_get(f"https://news.google.com/rss/search?q={q}&hl=ja&gl=JP&ceid=JP:ja").content, "Google ニュース")
+    except Exception as e:
+        log(f"  テーマ {label}: 読めませんでした（{e}）")
+        return []
+    items = [it for it in items if it["d"] and any(w in it["t"] for w in words) and not SPORTS.search(it["t"])]
+    now = datetime.now(timezone.utc)
+    return sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)[:THEME_COUNT]
 
 
 def _google_news(query, lang="ja"):
@@ -129,12 +220,17 @@ def _short_name(name):
     return re.sub(r"\s+", " ", name).strip()
 
 
-def _stock_name(market, code):
-    """公開中のページの銘柄ごとのファイルから、銘柄名を引く（無ければコード）"""
+def _stock_info(market, code):
+    """公開中のページの銘柄ごとのファイルから、銘柄名と業種を引く（無ければコードと空）"""
     try:
-        return _get(f"{PAGE_URL}s/{market}/{urllib.parse.quote(code)}.json").json().get("name") or code
+        data = _get(f"{PAGE_URL}s/{market}/{urllib.parse.quote(code)}.json").json()
+        return data.get("name") or code, data.get("sector") or ""
     except Exception:
-        return code
+        return code, ""
+
+
+def _stock_name(market, code):
+    return _stock_info(market, code)[0]
 
 
 # 記事でよく使われる呼び名（社名と違うもの）。見出しにこのどれかがあれば、その銘柄の記事とみなす
@@ -186,7 +282,7 @@ def _in_title(title, variants):
 
 
 # スポーツの記事（会社の実業団チームなど）は、株の話ではないので外す。見出しにこのどれかがあれば外す
-SPORTS = re.compile(r"マラソン|駅伝|陸上|実業団|選手|監督|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
+SPORTS = re.compile(r"マラソン|駅伝|陸上|実業団|選手|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
 
 
 def stock_news(market, code, name, log):
@@ -302,17 +398,31 @@ def main():
     users = store.users()
     log(f"持ち株・注目のニュースを集めています（{len(users)} 人）...")
     cache = {}  # 同じ銘柄は1回だけ読む
+    theme_cache = {}
     for uid, doc in users.items():
         stocks = {}
         for market, code, kind in watched(doc):
             if (market, code) not in cache:
-                name = _stock_name(market, code)
+                name, sector = _stock_info(market, code)
                 time.sleep(WAIT)
-                cache[(market, code)] = {"name": name, "items": stock_news(market, code, name, log)}
+                cache[(market, code)] = {"name": name, "sector": sector, "items": stock_news(market, code, name, log)}
                 log(f"  {market} {code} {name}: {len(cache[(market, code)]['items'])} 本")
                 time.sleep(WAIT)
             stocks[f"{market}:{code}"] = {**cache[(market, code)], "kind": kind}
-        store.write_news(uid, {"updated": now, "stocks": stocks})
+        # 持ち株のテーマ（持ち株の業種から。持ち株の多い業種を先に、4つまで）
+        counts = {}
+        for market, code, kind in watched(doc):
+            theme = theme_of(cache[(market, code)]["sector"]) if kind == "hold" else None
+            if theme:
+                counts.setdefault(theme[0], [theme[1], 0])[1] += 1
+        themes = []
+        for label, (words, _) in sorted(counts.items(), key=lambda kv: -kv[1][1])[:4]:
+            if label not in theme_cache:
+                theme_cache[label] = theme_news(label, words, log)
+                log(f"  テーマ {label}: {len(theme_cache[label])} 本")
+                time.sleep(WAIT)
+            themes.append({"name": label, "items": theme_cache[label]})
+        store.write_news(uid, {"updated": now, "stocks": stocks, "themes": themes})
     log("持ち株・注目のニュースを書きました")
 
 
