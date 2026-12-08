@@ -35,10 +35,10 @@ FEEDS = [
     ("Google ニュース", "https://news.google.com/rss/search?q=%E5%86%86%E7%9B%B8%E5%A0%B4%20OR%20%E7%82%BA%E6%9B%BF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
     ("Google ニュース", "https://news.google.com/rss/search?q=%E7%B1%B3%E5%9B%BD%E6%A0%AA%20OR%20%E3%83%80%E3%82%A6%20OR%20%E3%83%8A%E3%82%B9%E3%83%80%E3%83%83%E3%82%AF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
 ]
-# 信頼できる出どころ（記事の出どころの名前に、このどれかが入っていれば残す）。NHK と Yahoo!ニュース（編集部が選んだ記事）はそのまま残す
+# 信頼できる出どころ（記事の出どころの名前に、このどれかが入っていれば残す）。Yahoo!ニュースは、見出しの後ろの元の出どころで見る
 TRUSTED = ["日本経済新聞", "日経", "ロイター", "Reuters", "Bloomberg", "ブルームバーグ", "NHK", "時事", "共同通信", "朝日新聞", "読売新聞",
            "毎日新聞", "産経", "東洋経済", "ダイヤモンド", "株探", "ウォール・ストリート・ジャーナル", "WSJ", "日刊工業新聞", "QUICK",
-           "テレ東", "日テレ", "TBS", "ANN", "FNN", "Yahoo!ニュース", "東京新聞", "中日新聞", "フィナンシャル・タイムズ", "Forbes JAPAN",
+           "テレ東", "日テレ", "TBS", "ANN", "FNN", "東京新聞", "中日新聞", "フィナンシャル・タイムズ", "Forbes JAPAN",
            "ITmedia", "日経クロステック", "モーニングスター", "ミンカブ", "トレーダーズ・ウェブ", "Investing.com"]
 # 大事な言葉。見出しに入っていると上に来る
 IMPORTANT = re.compile(r"日銀|FRB|利上げ|利下げ|金利|為替|円安|円高|円相場|日経平均|ダウ|ナスダック|S&P|GDP|雇用統計|CPI|物価|関税|原油|決算|最高益|上方修正|下方修正|政策|首相|大統領|財政|半導体")
@@ -49,11 +49,25 @@ STOCK_DAYS = 14        # 銘柄のニュースは直近14日
 WAIT = 1               # 1回読むごとに待つ秒数（相手に負担をかけない）
 
 
+class GoogleDown(Exception):
+    """Google ニュースが読み込みを断り続けている（この回はもう Google に聞かない）"""
+
+
+google_down = False
+
+
 def _get(url):
-    """読みすぎで断られた（429）ときは、少し待って3回まで読み直す"""
-    for wait in (15, 30, 60, None):
+    """読みすぎで断られた（429）・相手が混んでいる（5xx）ときは、少し待って2回まで読み直す。
+    Google ニュースがそれでも駄目なら、この回はもう Google に聞かない（何十回も待たない）"""
+    global google_down
+    is_google = "news.google.com" in url
+    if is_google and google_down:
+        raise GoogleDown("Google ニュースが読めない回なので飛ばしました")
+    for wait in (20, 40, None):
         res = requests.get(url, headers=HEADERS, timeout=30)
-        if res.status_code != 429 or wait is None:
+        if not (res.status_code == 429 or res.status_code >= 500) or wait is None:
+            if is_google and (res.status_code == 429 or res.status_code >= 500):
+                google_down = True
             res.raise_for_status()
             return res
         time.sleep(wait)
@@ -85,6 +99,10 @@ def parse_rss(text, source):
         src = (item.findtext("source") or "").strip() or source
         if src != source and title.endswith(" - " + src):
             title = title[: -len(" - " + src)]
+        if source == "Yahoo!ニュース":  # Yahoo!ニュースは見出しの後ろの「(時事通信)」が本当の出どころ
+            m = re.search(r"[（(]([^（）()]+)[）)]\s*$", title)
+            if m:
+                src, title = m.group(1), title[: m.start()].strip()
         items.append({"t": title, "u": url, "s": src, "d": _date(item.findtext("pubDate") or "")})
     return items
 
@@ -151,7 +169,8 @@ def _score(item, now):
 
 
 def general_news(log):
-    items = []
+    """大事な順の経済ニュース。Google ニュースの半分以上が読めなかったときは None（公開中のものを残す）"""
+    items, failed = [], 0
     for name, url in FEEDS:
         try:
             got = parse_rss(_get(url).content, name)
@@ -159,7 +178,10 @@ def general_news(log):
             items += got
         except Exception as e:  # 1つ読めなくても、ほかは出す
             log(f"  {name}: 読めませんでした（{e}）")
+            failed += "google" in url
         time.sleep(WAIT)
+    if failed * 2 > sum("google" in url for _, url in FEEDS):
+        return None
     since = (datetime.now(timezone.utc) - timedelta(days=GENERAL_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     items = [it for it in items if it["d"] and it["d"] >= since and not SPORTS.search(it["t"])]
     now = datetime.now(timezone.utc)
@@ -208,7 +230,7 @@ def theme_news(label, words, log):
         items = parse_rss(_get(f"https://news.google.com/rss/search?q={q}&hl=ja&gl=JP&ceid=JP:ja").content, "Google ニュース")
     except Exception as e:
         log(f"  テーマ {label}: 読めませんでした（{e}）")
-        return []
+        return None  # 前のものを残す
     items = [it for it in items if it["d"] and any(w in it["t"] for w in words) and not SPORTS.search(it["t"])]
     now = datetime.now(timezone.utc)
     return sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)[:THEME_COUNT]
@@ -316,6 +338,7 @@ def stock_news(market, code, name, log):
             items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
+        return None  # 前のものを残す
     items = [it for it in items if _in_title(it["t"], variants) and not SPORTS.search(it["t"])]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
@@ -349,6 +372,17 @@ class Firestore:
             token = body.get("nextPageToken")
             if not token:
                 return out
+
+    def read_news(self, uid):
+        """news/{id} の中身（無ければ空）"""
+        res = self.session.get(f"{self.base}/news/{urllib.parse.quote(uid)}", timeout=30)
+        if res.status_code == 404:
+            return {}
+        res.raise_for_status()
+        try:
+            return json.loads(res.json()["fields"]["data"]["stringValue"])
+        except (KeyError, ValueError):
+            return {}
 
     def write_news(self, uid, data):
         """news/{id} に、中身を JSON の文字のまま1つの欄（data）で置く"""
@@ -402,11 +436,12 @@ def main():
 
     log("経済ニュースを集めています...")
     general = general_news(log)
-    if not general:
-        raise SystemExit("経済ニュースが1本も読めませんでした（公開中の news.json はそのまま）")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"updated": now, "items": general}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    log(f"{out} に {len(general)} 本書きました")
+    if general:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"updated": now, "items": general}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        log(f"{out} に {len(general)} 本書きました")
+    else:
+        log("経済ニュースが十分に読めなかったので、公開中の news.json をそのまま残します")
 
     key = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
     if not key:
@@ -418,13 +453,17 @@ def main():
     cache = {}  # 同じ銘柄は1回だけ読む
     theme_cache = {}
     for uid, doc in users.items():
+        prev = store.read_news(uid)  # 読めなかった銘柄・テーマは、前のものを残す
         stocks = {}
         for market, code, kind in watched(doc):
             if (market, code) not in cache:
                 name, sector = _stock_info(market, code)
                 time.sleep(WAIT)
-                cache[(market, code)] = {"name": name, "sector": sector, "items": stock_news(market, code, name, log)}
-                log(f"  {market} {code} {name}: {len(cache[(market, code)]['items'])} 本")
+                got = stock_news(market, code, name, log)
+                if got is None:
+                    got = ((prev.get("stocks") or {}).get(f"{market}:{code}") or {}).get("items") or []
+                cache[(market, code)] = {"name": name, "sector": sector, "items": got}
+                log(f"  {market} {code} {name}: {len(got)} 本")
                 time.sleep(WAIT)
             stocks[f"{market}:{code}"] = {**cache[(market, code)], "kind": kind}
         # 持ち株のテーマ（持ち株の業種から。持ち株の多い業種を先に、4つまで）
@@ -436,7 +475,10 @@ def main():
         themes = []
         for label, (words, _) in sorted(counts.items(), key=lambda kv: -kv[1][1])[:4]:
             if label not in theme_cache:
-                theme_cache[label] = theme_news(label, words, log)
+                got = theme_news(label, words, log)
+                if got is None:
+                    got = next((th.get("items") or [] for th in prev.get("themes") or [] if th.get("name") == label), [])
+                theme_cache[label] = got
                 log(f"  テーマ {label}: {len(theme_cache[label])} 本")
                 time.sleep(WAIT)
             themes.append({"name": label, "items": theme_cache[label]})

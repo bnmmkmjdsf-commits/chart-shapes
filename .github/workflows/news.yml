@@ -39,12 +39,14 @@ jobs:
         with:
           name: news
           path: news.json
+          if-no-files-found: ignore
       # 経済ニュース（news.json）だけを gh-pages に足す。株価の更新（update.yml）が同じころに gh-pages を作り直したら、取り直してやり直す
       - name: gh-pages に公開
         if: github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          [ -f news.json ] || exit 0   # 経済ニュースが十分に読めなかった回は、公開中のものを残す
           for i in 1 2 3 4; do
             rm -rf site
             git clone -q --depth 1 -b gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site
