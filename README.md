@@ -105,7 +105,7 @@ iPhone の Safari などが、前に開いたページを読み直さずに出�
 `.github/workflows/news.yml` が1時間ごと（毎時17分）に `screener/news.py` を動かす。株価の更新とは別の軽い作業（1〜2分）。
 
 - 経済ニュース: Google ニュース（ビジネス・米国株）、NHK（経済）、Yahoo!ニュース（経済）の RSS を、新しい順に30本まで（直近1日）。公開ページの `news.json` に置き、ページはニュースタブを開いたときだけ読む（ほかのタブは重くならない）
-- 持ち株・注目のニュース: Firestore の `users/` を読み、銘柄ごとに Google ニュースの検索（見出しにその銘柄の名前・よく使われる呼び名がある記事だけ。呼び名は `screener/news.py` の `ALIASES`）（日本株は社名、米国株は英語の社名。日本語の記事が少なければ英語の記事）と、日本株は適時開示（やのしんさんの TDnet の公開 API）を、直近14日で8本まで集める
+- 持ち株・注目のニュース: Firestore の `users/` を読み、銘柄ごとに Google ニュースの検索（見出しにその銘柄の名前・よく使われる呼び名がある記事だけ。実業団チームなどスポーツの記事（`SPORTS`）は外す。呼び名は `screener/news.py` の `ALIASES`）（日本株は社名、米国株は英語の社名。日本語の記事が少なければ英語の記事）と、日本株は適時開示（やのしんさんの TDnet の公開 API）を、直近14日で8本まで集める
   - 持ち株が人に見えないよう、公開ページには置かず、本人だけが読める Firestore の `news/ログインした人のid` に書く（`data` 欄に JSON の文字で `{updated, stocks: {"jp:7011": {name, kind, items}}}`）
   - Firestore を読み書きするため、Firebase のサービスアカウントの鍵（JSON）をリポジトリの Secrets の `FIREBASE_SERVICE_ACCOUNT` に入れる。無ければ経済ニュースだけ作る
   - Firestore のルールに `news/{uid}` の読み取りを足す（上の「Firebase の設定」のルール）

@@ -185,6 +185,10 @@ def _in_title(title, variants):
     return False
 
 
+# スポーツの記事（会社の実業団チームなど）は、株の話ではないので外す。見出しにこのどれかがあれば外す
+SPORTS = re.compile(r"マラソン|駅伝|陸上|実業団|選手|監督|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
+
+
 def stock_news(market, code, name, log):
     """1銘柄のニュース。Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
     見出しにその銘柄の呼び名がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる"""
@@ -198,7 +202,7 @@ def stock_news(market, code, name, log):
             items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
-    items = [it for it in items if _in_title(it["t"], variants)]
+    items = [it for it in items if _in_title(it["t"], variants) and not SPORTS.search(it["t"])]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
