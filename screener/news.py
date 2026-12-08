@@ -137,19 +137,68 @@ def _stock_name(market, code):
         return code
 
 
+# 記事でよく使われる呼び名（社名と違うもの）。見出しにこのどれかがあれば、その銘柄の記事とみなす
+ALIASES = {
+    "jp": {
+        "N225": ["日経平均"], "9020": ["JR東日本"], "9022": ["JR東海"], "9021": ["JR西日本"], "7011": ["三菱重工"],
+        "7013": ["IHI"], "278A": ["テラドローン"], "8306": ["三菱UFJ", "MUFG"], "8316": ["三井住友FG", "SMFG"],
+        "8411": ["みずほ"], "9984": ["ソフトバンクG", "SBG"], "9432": ["NTT"], "6501": ["日立"], "7203": ["トヨタ"],
+        "6758": ["ソニー"], "8058": ["三菱商"], "8031": ["三井物"], "4661": ["OLC", "東京ディズニー"],
+    },
+    "us": {
+        "NDX": ["ナスダック"], "NVDA": ["エヌビディア"], "AAPL": ["アップル"], "MSFT": ["マイクロソフト"],
+        "GOOGL": ["アルファベット", "グーグル", "Google"], "GOOG": ["アルファベット", "グーグル", "Google"],
+        "AMZN": ["アマゾン"], "META": ["メタ・プラットフォームズ", "フェイスブック"], "TSLA": ["テスラ"],
+        "AVGO": ["ブロードコム"], "AMD": ["AMD"], "TSM": ["TSMC"], "PLTR": ["パランティア"], "NFLX": ["ネットフリックス"],
+        "MU": ["マイクロン"], "INTC": ["インテル"], "ORCL": ["オラクル"], "COST": ["コストコ"], "LLY": ["イーライリリー"],
+        "BRK-B": ["バークシャー"], "JPM": ["JPモルガン"], "V": ["ビザ"], "WMT": ["ウォルマート"], "ARM": ["アーム"],
+    },
+}
+
+
+def name_variants(market, code, name):
+    """見出しで探す呼び名。社名、社名から「ホールディングス」などを外したもの、よく使われる呼び名、米国株はティッカーも"""
+    out = [name]
+    if market == "jp":
+        short = re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
+        out += [short, re.sub(r"工業$", "工", short)]
+    else:
+        out += [_short_name(name), code]
+    out += ALIASES[market].get(code, [])
+    seen, result = set(), []
+    for v in out:
+        v = v.strip()
+        if len(v) >= 2 and v.lower() not in seen:  # 1文字の呼び名（ティッカーの V など）は見出しで探さない
+            seen.add(v.lower())
+            result.append(v)
+    return result
+
+
+def _in_title(title, variants):
+    """見出しに呼び名のどれかがあるか。英字の呼び名は大文字・小文字を区別せず、単語として探す（AMD が AMDA に当たらないように）"""
+    for v in variants:
+        if re.fullmatch(r"[A-Za-z0-9 .&\-]+", v):
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", title, re.I):
+                return True
+        elif v in title:
+            return True
+    return False
+
+
 def stock_news(market, code, name, log):
+    """1銘柄のニュース。Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
+    見出しにその銘柄の呼び名がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる"""
+    variants = name_variants(market, code, name)
+    query = "(" + " OR ".join(f'"{v}"' for v in variants if v != code or market == "us") + ")"
     items = []
     try:
-        if market == "jp":
-            items += _google_news(f'"{name}"')
-        else:
-            short = _short_name(name) or code
-            items += _google_news(f'"{short}" 株')
-            if len(items) < 3:  # 日本語の記事が少ない米国株は、英語の記事で足す
-                time.sleep(WAIT)
-                items += _google_news(f'"{short}" stock', lang="en")
+        items += _google_news(query)
+        if market == "us" and len([it for it in items if _in_title(it["t"], variants)]) < 3:
+            time.sleep(WAIT)  # 日本語の記事が少ない米国株は、英語の記事で足す
+            items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
+    items = [it for it in items if _in_title(it["t"], variants)]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
