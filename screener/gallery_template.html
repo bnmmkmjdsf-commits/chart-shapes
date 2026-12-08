@@ -298,11 +298,11 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 
   <div class="tabs">
   <div class="market" role="tablist" aria-label="市場">
-    <button type="button" role="tab" id="tab-rank" data-market="rank" aria-selected="true">売買代金</button>
+    <button type="button" role="tab" id="tab-news" data-market="news" aria-selected="true">ニュース</button>
+    <button type="button" role="tab" id="tab-rank" data-market="rank" aria-selected="false">売買代金</button>
     <button type="button" role="tab" id="tab-earn" data-market="earn" aria-selected="false">業績</button>
     <button type="button" role="tab" id="tab-fav" data-market="fav" aria-selected="false">★ 注目</button>
     <button type="button" role="tab" id="tab-hold" data-market="hold" aria-selected="false">持ち株</button>
-    <button type="button" role="tab" id="tab-news" data-market="news" aria-selected="false">ニュース</button>
   </div>
 
   <div class="market" id="earnmarkets" role="tablist" aria-label="業績の市場" hidden>
@@ -353,11 +353,11 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 <script>
 const DATA = __DATA__;
 const STEP = 20;
-// market は開いているタブ（rank が売買代金、earn が業績、fav が注目、hold が持ち株、news がニュース）。開いたときは、いちばん左の売買代金
+// market は開いているタブ（rank が売買代金、earn が業績、fav が注目、hold が持ち株、news がニュース）。開いたときは、いちばん左のニュース
 // frame はカードのチャートの足。週足に決めている（日足などほかの足は、銘柄を押した先の株探で見る）
 // shape は業績タブで出す方（good が好決算、improve が改善）
 // earnMarket は業績タブで出す市場
-const state = { market: "rank", frame: "w", shape: "good", earnMarket: "jp", shown: STEP };
+const state = { market: "news", frame: "w", shape: "good", earnMarket: "jp", shown: STEP };
 // 新しい版に読み直したときは、見ていたタブ（とスクロールの位置）に戻す
 const RESUME_KEY = "peregraph-resume";
 let resumeY = 0;
