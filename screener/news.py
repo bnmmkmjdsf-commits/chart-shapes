@@ -34,7 +34,6 @@ FEEDS = [
     ("Google ニュース", "https://news.google.com/rss/search?q=%E6%97%A5%E9%8A%80%20OR%20FRB%20OR%20%E9%95%B7%E6%9C%9F%E9%87%91%E5%88%A9%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
     ("Google ニュース", "https://news.google.com/rss/search?q=%E5%86%86%E7%9B%B8%E5%A0%B4%20OR%20%E7%82%BA%E6%9B%BF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
     ("Google ニュース", "https://news.google.com/rss/search?q=%E7%B1%B3%E5%9B%BD%E6%A0%AA%20OR%20%E3%83%80%E3%82%A6%20OR%20%E3%83%8A%E3%82%B9%E3%83%80%E3%83%83%E3%82%AF%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
-    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%B1%BA%E7%AE%97%20OR%20%E6%A5%AD%E7%B8%BE%E4%BA%88%E6%83%B3%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
 ]
 # 信頼できる出どころ（記事の出どころの名前に、このどれかが入っていれば残す）。NHK と Yahoo!ニュース（編集部が選んだ記事）はそのまま残す
 TRUSTED = ["日本経済新聞", "日経", "ロイター", "Reuters", "Bloomberg", "ブルームバーグ", "NHK", "時事", "共同通信", "朝日新聞", "読売新聞",
@@ -141,8 +140,8 @@ def _cluster(items):
     return out
 
 
-# 決まった時刻に出る市況（寄り付き・前引け・「15時の日経平均」・為替相場など）。いちばん新しい1本だけ残す
-ROUTINE = re.compile(r"寄り付き|前引け|大引け|後場|前場|\d+時の日経平均|時点|為替相場|先物|午前の日経平均|日経平均.*\d+日|市況|株式市場・(序盤|中盤|終盤|引け)|東京外為|NY(外為|株|円)|ＮＹ(外為|株|円)")
+# 市況（日経平均の上げ下げ・寄り付き・前引け・為替相場など）と、決算短信。大事な1本と新しい1本だけ残す
+ROUTINE = re.compile(r"(日経平均|ＮＹダウ|NYダウ|TOPIX|東証).*(続落|続伸|反発|反落|上げ幅|下げ幅|プラス転換|マイナス転換|寄り付|円高|円安|ドル高|ドル安|突破|割れ)|決算短信|米国市場データ|寄り付き|前引け|大引け|後場|前場|\d+時の日経平均|時点|為替相場|先物|午前の日経平均|日経平均.*\d+日|市況|株式市場・(序盤|中盤|終盤|引け)|東京外為|NY(外為|株|円)|ＮＹ(外為|株|円)")
 
 
 def _score(item, now):
@@ -166,10 +165,11 @@ def general_news(log):
     now = datetime.now(timezone.utc)
     clustered = sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)
     routine = [it for it in clustered if ROUTINE.search(it["t"])]
-    latest = max(routine, key=lambda it: it["d"]) if routine else None
     picked = [it for it in clustered if not ROUTINE.search(it["t"])]
-    if latest:
-        picked.insert(min(3, len(picked)), {**latest, "n": 1})  # 今の相場が分かるよう、いちばん新しい市況を4番目あたりに1本
+    if routine:
+        # 今の相場が分かるよう、市況はいちばん大事な1本（routine は大事な順）と、いちばん新しい1本だけを、3番目あたりに入れる
+        keep = [routine[0]] + [it for it in [max(routine, key=lambda it: it["d"])] if it is not routine[0]]
+        picked[2:2] = keep
     log(f"  {len(items)} 本 → 話題 {len(clustered)} 個（信頼できる出どころのもの。うち市況 {len(routine)} 個は1本に）")
     return picked[:GENERAL_COUNT]
 
