@@ -108,28 +108,41 @@ def trusted(item):
 
 
 def _bigrams(title):
-    t = re.sub(r"[\s　「」『』【】（）()、。・:：!！?？\-－—|｜]", "", title)
+    """見出しの2文字ずつの組。後ろに付いた出どころ（「（時事通信）」「| ロイター」など）は外して比べる"""
+    title = re.sub(r"\s[|｜-]\s.*$", "", title)
+    while re.search(r"[（(][^（）()]*[）)]", title):  # かっこの中（入れ子も）は外す
+        title = re.sub(r"[（(][^（）()]*[）)]", "", title)
+    t = re.sub(r"[“”\"'\s　「」『』【】（）()、。・:：!！?？\-－—|｜]", "", title)
     return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
 def _cluster(items):
     """同じ話題の記事（見出しの2文字ずつの重なりが半分ほどあるもの）を1つにまとめる。
     返すのは、まとめた記事ごとに、代表の1本（信頼できる出どころの、いちばん新しいもの）と、報じた出どころの数（n）"""
+    def similar(a, b):
+        both = len(a & b)
+        return bool(a and b) and (both / len(a | b) >= 0.35 or (both >= 8 and both / min(len(a), len(b)) >= 0.5))
+
     groups = []
     for it in sorted(items, key=lambda x: x["d"] or "", reverse=True):
         grams = _bigrams(it["t"])
         for g in groups:
-            if grams and len(grams & g["grams"]) / len(grams | g["grams"]) >= 0.4:
+            if any(similar(grams, other) for other in g["grams"]):  # まとめたどれか1本と似ていれば同じ話題
                 g["items"].append(it)
+                g["grams"].append(grams)
                 break
         else:
-            groups.append({"grams": grams, "items": [it]})
+            groups.append({"grams": [grams], "items": [it]})
     out = []
     for g in groups:
         best = next((it for it in g["items"] if trusted(it)), None)
         if best:
             out.append({**best, "n": len({it["s"] for it in g["items"]})})
     return out
+
+
+# 決まった時刻に出る市況（寄り付き・前引け・「15時の日経平均」・為替相場など）。いちばん新しい1本だけ残す
+ROUTINE = re.compile(r"寄り付き|前引け|大引け|後場|前場|\d+時の日経平均|時点|為替相場|先物|午前の日経平均|日経平均.*\d+日|市況|株式市場・(序盤|中盤|終盤|引け)|東京外為|NY(外為|株|円)|ＮＹ(外為|株|円)")
 
 
 def _score(item, now):
@@ -152,8 +165,13 @@ def general_news(log):
     items = [it for it in items if it["d"] and it["d"] >= since and not SPORTS.search(it["t"])]
     now = datetime.now(timezone.utc)
     clustered = sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)
-    log(f"  {len(items)} 本 → 話題 {len(clustered)} 個（信頼できる出どころのもの）")
-    return clustered[:GENERAL_COUNT]
+    routine = [it for it in clustered if ROUTINE.search(it["t"])]
+    latest = max(routine, key=lambda it: it["d"]) if routine else None
+    picked = [it for it in clustered if not ROUTINE.search(it["t"])]
+    if latest:
+        picked.insert(min(3, len(picked)), {**latest, "n": 1})  # 今の相場が分かるよう、いちばん新しい市況を4番目あたりに1本
+    log(f"  {len(items)} 本 → 話題 {len(clustered)} 個（信頼できる出どころのもの。うち市況 {len(routine)} 個は1本に）")
+    return picked[:GENERAL_COUNT]
 
 
 # 持ち株のテーマ。業種ごとに（見出し, 探す言葉）。探す言葉のどれかが見出しにある記事だけを残す。
