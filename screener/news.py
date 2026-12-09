@@ -229,13 +229,25 @@ def _buzz_names():
             aliases = ALIASES[market].get(code, [])
             if market == "jp":
                 short = re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
-                variants = [v for v in {name, short} if len(v) >= 3] + aliases
+                variants = [v for v in {name, short} if _distinct(v)] + aliases
             else:
                 short = _short_name(name)
                 variants = ([short] if len(short) >= 4 and not short.isupper() or len(short) >= 5 else []) + aliases
             if variants:
                 out.append((market, code, name, variants))
     return out
+
+
+def _distinct(v):
+    """ほかの言葉と取り違えにくい呼び名か。カタカナだけなら5文字以上（「オープン」「キング」「ベース」などを外す）、
+    英字だけなら3文字以上、漢字が入っていれば3文字以上"""
+    if re.fullmatch(r"[ァ-ヶー]+", v):
+        return len(v) >= 5
+    return len(v) >= 3
+
+
+# 見出しが銘柄のページそのもの（「○○(株)【1234】：株価・株式情報」など）の記事は数えない
+QUOTE_PAGE = re.compile(r"株価・株式情報|【[0-9A-Z]{3,5}】[：:]")
 
 
 def buzz(pool, log):
@@ -247,8 +259,11 @@ def buzz(pool, log):
         old = {}
     names = _buzz_names()
     titles = {}
-    for it in pool:  # 同じ見出しは1回だけ数える
-        titles.setdefault(re.sub(r"\s+", "", it["t"]), it)
+    for it in pool:  # 同じ見出しは1回だけ数える。後ろの「(フィスコ)」のような出どころは外して比べる
+        if QUOTE_PAGE.search(it["t"]):
+            continue
+        t = re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", it["t"])
+        titles.setdefault(re.sub(r"\s+", "", t), {**it, "t": t})
     hits = {}
     for market, code, name, variants in names:
         found = [it for it in titles.values() if _in_title(it["t"], variants)]
