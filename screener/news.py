@@ -213,7 +213,7 @@ def general_news(log):
 
 BUZZ_URL = PAGE_URL + "buzz.json"
 BUZZ_DAYS = 14        # いつもの回数を見る日数
-BUZZ_MIN = 3          # 今日の記事がこれより少ない銘柄は出さない
+BUZZ_MIN = 2          # 今日の記事がこれより少ない銘柄は出さない
 BUZZ_COUNT = 20       # 出す銘柄の数
 
 
