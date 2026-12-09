@@ -42,6 +42,11 @@ TRUSTED = ["日本経済新聞", "日経", "ロイター", "Reuters", "Bloomberg
            "ITmedia", "日経クロステック", "モーニングスター", "ミンカブ", "トレーダーズ・ウェブ", "Investing.com"]
 # 大事な言葉。見出しに入っていると上に来る
 IMPORTANT = re.compile(r"日銀|FRB|利上げ|利下げ|金利|為替|円安|円高|円相場|日経平均|ダウ|ナスダック|S&P|GDP|雇用統計|CPI|物価|関税|原油|決算|最高益|上方修正|下方修正|政策|首相|大統領|財政|半導体")
+# 話題の銘柄を数えるためだけに足す出どころ（個別の銘柄の記事を多く拾う）。経済ニュースの一覧には使わない
+BUZZ_FEEDS = [
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%A0%AA%E4%BE%A1%20OR%20%E9%8A%98%E6%9F%84%20OR%20%E3%82%B9%E3%83%88%E3%83%83%E3%83%97%E9%AB%98%20OR%20%E6%80%A5%E9%A8%B0%20OR%20%E6%80%A5%E8%90%BD%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    ("Google ニュース", "https://news.google.com/rss/search?q=%E6%A5%AD%E7%B8%BE%20OR%20%E5%8F%97%E6%B3%A8%20OR%20%E6%8F%90%E6%90%BA%20OR%20%E8%B2%B7%E5%8F%8E%20OR%20%E6%96%B0%E8%A3%BD%E5%93%81%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+]
 GENERAL_COUNT = 30     # 経済ニュースに残す本数
 GENERAL_DAYS = 1       # 経済ニュースは直近1日
 STOCK_COUNT = 8        # 1銘柄に残す本数
@@ -169,8 +174,15 @@ def _score(item, now):
 
 
 def general_news(log):
-    """大事な順の経済ニュース。Google ニュースの半分以上が読めなかったときは None（公開中のものを残す）"""
-    items, failed = [], 0
+    """大事な順の経済ニュースと、話題の銘柄を数えるための記事の全部（直近1日）。
+    Google ニュースの半分以上が読めなかったときは (None, None)（公開中のものを残す）"""
+    items, failed, extra = [], 0, []
+    for name, url in BUZZ_FEEDS:
+        try:
+            extra += parse_rss(_get(url).content, name)
+        except Exception as e:
+            log(f"  {name}（話題の銘柄用）: 読めませんでした（{e}）")
+        time.sleep(WAIT)
     for name, url in FEEDS:
         try:
             got = parse_rss(_get(url).content, name)
@@ -181,9 +193,10 @@ def general_news(log):
             failed += "google" in url
         time.sleep(WAIT)
     if failed * 2 > sum("google" in url for _, url in FEEDS):
-        return None
+        return None, None
     since = (datetime.now(timezone.utc) - timedelta(days=GENERAL_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     items = [it for it in items if it["d"] and it["d"] >= since and not SPORTS.search(it["t"])]
+    pool = items + [it for it in extra if it["d"] and it["d"] >= since and not SPORTS.search(it["t"])]
     now = datetime.now(timezone.utc)
     clustered = sorted(_cluster(items), key=lambda it: (_score(it, now), it["d"]), reverse=True)
     routine = [it for it in clustered if ROUTINE.search(it["t"])]
@@ -193,7 +206,72 @@ def general_news(log):
         keep = [routine[0]] + [it for it in [max(routine, key=lambda it: it["d"])] if it is not routine[0]]
         picked[2:2] = keep
     log(f"  {len(items)} 本 → 話題 {len(clustered)} 個（信頼できる出どころのもの。うち市況 {len(routine)} 個は1本に）")
-    return picked[:GENERAL_COUNT]
+    return picked[:GENERAL_COUNT], pool
+
+
+# --- 話題の銘柄（記事の見出しに名前が出てきた回数が、いつもより急に増えた銘柄） ---
+
+BUZZ_URL = PAGE_URL + "buzz.json"
+BUZZ_DAYS = 14        # いつもの回数を見る日数
+BUZZ_MIN = 3          # 今日の記事がこれより少ない銘柄は出さない
+BUZZ_COUNT = 20       # 出す銘柄の数
+
+
+def _buzz_names():
+    """全銘柄の、見出しで探す呼び名 [(市場, コード, 名前, [呼び名])]。
+    短すぎる呼び名（日本語2文字、英字3文字まで）は、ほかの言葉に当たりやすいので使わない（よく使われる呼び名は別）"""
+    out = []
+    for market in ("jp", "us"):
+        names = _get(f"{PAGE_URL}s/{market}/_names.json").json()
+        for code, name in names.items():
+            if code in ("N225", "NDX"):
+                continue
+            aliases = ALIASES[market].get(code, [])
+            if market == "jp":
+                short = re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
+                variants = [v for v in {name, short} if len(v) >= 3] + aliases
+            else:
+                short = _short_name(name)
+                variants = ([short] if len(short) >= 4 and not short.isupper() or len(short) >= 5 else []) + aliases
+            if variants:
+                out.append((market, code, name, variants))
+    return out
+
+
+def buzz(pool, log):
+    """記事の見出しに名前が出てきた回数を数え、公開中の buzz.json の日ごとの回数と比べて、いつもより急に増えた銘柄を選ぶ。
+    返すのは buzz.json の中身 {updated, days: {日付: {"jp:7011": 回数}}, stocks: [{market, code, name, count, usual, titles}]}"""
+    try:
+        old = _get(BUZZ_URL).json()
+    except Exception:
+        old = {}
+    names = _buzz_names()
+    titles = {}
+    for it in pool:  # 同じ見出しは1回だけ数える
+        titles.setdefault(re.sub(r"\s+", "", it["t"]), it)
+    hits = {}
+    for market, code, name, variants in names:
+        found = [it for it in titles.values() if _in_title(it["t"], variants)]
+        if found:
+            hits[f"{market}:{code}"] = (market, code, name, found)
+    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+    days = {d: c for d, c in (old.get("days") or {}).items() if d != today}
+    days = dict(sorted(days.items())[-BUZZ_DAYS:])
+    days[today] = {k: len(v[3]) for k, v in hits.items()}
+    stocks = []
+    for key, (market, code, name, found) in hits.items():
+        count = len(found)
+        past = [c.get(key, 0) for d, c in days.items() if d != today]
+        usual = sum(past) / len(past) if past else 0
+        if count >= BUZZ_MIN:
+            found.sort(key=lambda it: it["d"] or "", reverse=True)
+            stocks.append({"market": market, "code": code, "name": name, "count": count, "usual": round(usual, 1),
+                           "titles": [{"t": it["t"], "u": it["u"], "s": it["s"]} for it in found[:3]]})
+    # いつもより何倍か（いつもが0回のときは1回とみなす）で並べ、同じなら回数の多い順
+    stocks.sort(key=lambda x: (-(x["count"] / max(1, x["usual"])), -x["count"]))
+    log(f"  話題の銘柄: 記事 {len(titles)} 本から {len(hits)} 銘柄、{BUZZ_MIN} 本以上は {len(stocks)} 銘柄（{len(days) - 1} 日ぶんの記録と比べる）")
+    return {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "history_days": len(days) - 1,
+            "days": days, "stocks": stocks[:BUZZ_COUNT]}
 
 
 # 持ち株のテーマ。業種ごとに（見出し, 探す言葉）。探す言葉のどれかが見出しにある記事だけを残す。
@@ -435,7 +513,12 @@ def main():
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     log("経済ニュースを集めています...")
-    general = general_news(log)
+    general, pool = general_news(log)
+    if pool:
+        try:
+            (out.parent / "buzz.json").write_text(json.dumps(buzz(pool, log), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except Exception as e:  # 話題の銘柄が作れなくても、ニュースは出す
+            log(f"  話題の銘柄が作れませんでした（{e}）")
     if general:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps({"updated": now, "items": general}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

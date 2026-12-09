@@ -38,7 +38,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: news
-          path: news.json
+          path: |
+            news.json
+            buzz.json
           if-no-files-found: ignore
       # 経済ニュース（news.json）だけを gh-pages に足す。株価の更新（update.yml）が同じころに gh-pages を作り直したら、取り直してやり直す
       - name: gh-pages に公開
@@ -51,10 +53,11 @@ jobs:
             rm -rf site
             git clone -q --depth 1 -b gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site
             cp news.json site/news.json
+            [ -f buzz.json ] && cp buzz.json site/buzz.json
             cd site
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add news.json
+            git add news.json buzz.json
             git diff --cached --quiet && exit 0
             git commit -q -m "ニュースを更新 $(date -u +%Y-%m-%dT%H:%MZ)"
             git push -q origin gh-pages && exit 0
