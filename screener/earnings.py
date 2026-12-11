@@ -384,6 +384,7 @@ def build_us(info, close, log=print):
             continue
         row = info.loc[symbol]
         item = {"code": row["code"], "date": f"{r['when'].month}/{r['when'].day:02d}",
+                "at": r["when"].isoformat(), "timing": r.get("Timing") if isinstance(r.get("Timing"), str) else "",
                 "title": f"1株利益 {actual:.2f}ドル（予想 {est:.2f}ドルを {surprise:.0f}% 上回る{'' if good else '・赤字'}）",
                 "surprise": round(float(surprise), 1), "move": move, "excess": excess,
                 "name": row["name"] or row["code"], "sector": "" if pd.isna(row["sector"]) else row["sector"]}

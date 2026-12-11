@@ -262,16 +262,37 @@ def _build(market, log, site):
         except Exception as error:
             log(f"米国株の決算が読めませんでした（{error}）。業績タブの米国株は、公開中のページのものを残します")
             earn = _published_us_earn(log)
-    result["earn"] = _mark_since(_liquid(earn, market, info, daily, log), market, log)
+    result["earn"] = _mark_since(_liquid(earn, market, info, daily, log), market, info, daily["close"], log)
     result["rank"] = _rank(info, daily, market)
     return result
 
 
-def _mark_since(earn, market, log):
+def _guess_since(item, market, info, close):
+    """入った日の記録が無い銘柄の、一覧に入った日の見当。今日からさかのぼって、毎日の終値で
+    「発表から +MIN_MOVE% 以上、かつ相場全体より +MIN_MOVE% 以上」が続いていた最初の日。分からなければ空"""
+    at = item.get("at")
+    symbols = {info.at[sym, "code"]: sym for sym in info.index} if market == "us" else {}
+    symbol = f"{item['code']}.T" if market == "jp" else symbols.get(item["code"])
+    index = earnings.MARKET_INDEX[market]
+    if not at or symbol not in close.columns or index not in close.columns:
+        return ""
+    when = pd.Timestamp(at)
+    move = ((lambda c: earnings.move_since(at, c)) if market == "jp"
+            else (lambda c: earnings.us_move_since(when, item.get("timing"), c)))
+    start = ""
+    for day in reversed(close.index[close.index >= pd.Timestamp(when.date())]):
+        m, e = move(close[symbol][:day]), move(close[index][:day])
+        if m is None or m < earnings.MIN_MOVE or (e is not None and m - e < earnings.MIN_MOVE):
+            break
+        start = f"{day:%Y-%m-%d}"
+    return start
+
+
+def _mark_since(earn, market, info, close, log):
     """業績タブの銘柄に、一覧に入った日（since。日付の文字列）を付ける。ページが「新」と「11/20から」を出すのに使う。
 
     公開中のページの同じ一覧（好決算・改善）にもう入っていた銘柄は、そのときの日付を引き継ぐ。新しく入った銘柄は今日。
-    前の形のページ（since が無い）に入っていた銘柄は、いつ入ったか分からないので空にする（「新」も日付も出さない）
+    前の形のページ（since が無い）に入っていた銘柄は、株価から入った日の見当を付ける（_guess_since）
     """
     today = f"{pd.Timestamp.now(MARKET_CLOSE[market][0]):%Y-%m-%d}"
     try:
@@ -282,7 +303,8 @@ def _mark_since(earn, market, log):
     out = dict(earn)
     for key in ("stocks", "improve"):
         known = {s["code"]: s.get("since", "") for s in before.get(key, [])}
-        out[key] = [{**s, "since": known[s["code"]] if s["code"] in known else today} for s in earn.get(key, [])]
+        out[key] = [{**s, "since": (known[s["code"]] or _guess_since(s, market, info, close)) if s["code"] in known else today}
+                    for s in earn.get(key, [])]
     return out
 
 
