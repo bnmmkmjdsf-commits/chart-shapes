@@ -138,12 +138,33 @@ def _bigrams(title):
     return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
+def _similar(a, b):
+    """2文字ずつの組 a と b が、同じ話題の見出しといえるほど重なっているか"""
+    both = len(a & b)
+    return bool(a and b) and (both / len(a | b) >= 0.35 or (both >= 8 and both / min(len(a), len(b)) >= 0.5))
+
+
+def _distinct_titles(items, names, count):
+    """似た見出し（同じ話題）を1本にして、新しい順に count 本。銘柄名はどの見出しにも入っているので、外して比べる"""
+    picked, grams_seen = [], []
+    for it in items:
+        t = it["t"]
+        for n in names:
+            t = t.replace(n, "")
+        grams = _bigrams(t)
+        if any(_similar(grams, g) for g in grams_seen):
+            continue
+        grams_seen.append(grams)
+        picked.append(it)
+        if len(picked) == count:
+            break
+    return picked
+
+
 def _cluster(items):
     """同じ話題の記事（見出しの2文字ずつの重なりが半分ほどあるもの）を1つにまとめる。
     返すのは、まとめた記事ごとに、代表の1本（信頼できる出どころの、いちばん新しいもの）と、報じた出どころの数（n）"""
-    def similar(a, b):
-        both = len(a & b)
-        return bool(a and b) and (both / len(a | b) >= 0.35 or (both >= 8 and both / min(len(a), len(b)) >= 0.5))
+    similar = _similar
 
     groups = []
     for it in sorted(items, key=lambda x: x["d"] or "", reverse=True):
@@ -264,11 +285,12 @@ def buzz(pool, log):
             continue
         t = re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", it["t"])
         titles.setdefault(re.sub(r"\s+", "", t), {**it, "t": t})
-    hits = {}
+    hits, variants_of = {}, {}
     for market, code, name, variants in names:
         found = [it for it in titles.values() if _in_title(it["t"], variants)]
         if found:
             hits[f"{market}:{code}"] = (market, code, name, found)
+            variants_of[f"{market}:{code}"] = variants
     today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
     days = {d: c for d, c in (old.get("days") or {}).items() if d != today}
     days = dict(sorted(days.items())[-BUZZ_DAYS:])
@@ -281,7 +303,8 @@ def buzz(pool, log):
         if count >= BUZZ_MIN:
             found.sort(key=lambda it: it["d"] or "", reverse=True)
             stocks.append({"market": market, "code": code, "name": name, "count": count, "usual": round(usual, 1),
-                           "titles": [{"t": it["t"], "u": it["u"], "s": it["s"]} for it in found[:3]]})
+                           "titles": [{"t": it["t"], "u": it["u"], "s": it["s"]}
+                                      for it in _distinct_titles(found, variants_of[key], 3)]})
     # いつもより何倍か（いつもが0回のときは1回とみなす）で並べ、同じなら回数の多い順
     stocks.sort(key=lambda x: (-(x["count"] / max(1, x["usual"])), -x["count"]))
     log(f"  話題の銘柄: 記事 {len(titles)} 本から {len(hits)} 銘柄、{BUZZ_MIN} 本以上は {len(stocks)} 銘柄（{len(days) - 1} 日ぶんの記録と比べる）")
