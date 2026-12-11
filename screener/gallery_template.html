@@ -187,9 +187,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .star[aria-pressed="true"] { color: var(--star); }
 .card .gone { margin: 8px 0 4px; color: var(--muted); font-size: 0.75rem; }
 /* ニュースタブ: 持ち株・注目の銘柄ごとの箱と、経済ニュースの一覧 */
-#news, #ownnews { display: flex; flex-direction: column; gap: 14px; }
-#ownnews { margin-top: 24px; }
-#news h2, #ownnews h2 { margin: 6px 0 0; font-size: 0.9375rem; }
+#news { display: flex; flex-direction: column; gap: 14px; }
+#news h2 { margin: 6px 0 0; font-size: 0.9375rem; }
 .newsbox { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
 .newsbox > .nh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .newsbox > .nh a, .newsbox > .nh .tn { color: var(--fg); font-weight: 600; text-decoration: none; }
@@ -237,6 +236,9 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card ul.buzzt a:hover { text-decoration-color: var(--accent); color: var(--accent); }
 .card ul.buzzt .src { display: block; font-size: 0.6875rem; color: var(--muted); }
+.card details.more { padding: 0 12px 6px calc(12px + 1.1em); font-size: 0.75rem; color: var(--muted); }
+.card details.more summary { cursor: pointer; }
+.card details.more ul.buzzt { padding-left: 1.1em; }
 .card > a.cardbody { padding-top: 0; }
 .empty { margin: 8px 0; color: var(--muted); font-size: 0.875rem; }
 .card .top, .card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -369,7 +371,6 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
   <div class="grid" id="holdgrid" hidden></div>
   <div class="grid" id="grid"></div>
   <button type="button" id="more" hidden>もっと見る</button>
-  <div id="ownnews" class="ownnews" hidden></div>
 
 </main>
 
@@ -418,6 +419,13 @@ const detailUrl = (market, code) => market === "jp"
 const NEW_DAYS = 3;
 // 次の決算の時期の見当。決算はだいたい3か月ごとなので、発表日（"11/04"）の3か月後の月（"2月ごろ"）
 const nextEarn = (date) => { const m = Number(String(date || "").split("/")[0]); return m >= 1 && m <= 12 ? `${(m + 2) % 12 + 1}月ごろ` : ""; };
+// 持ち株・注目の次の決算。earn は news.py が付ける {next: 予定日} か {last: 前回の決算短信の日}（"2026-11-04"）
+const ownNextEarn = (earn) => {
+  if (!earn) return "";
+  if (earn.next) { const [, m, d] = earn.next.split("-").map(Number); return `${m}/${d}`; }
+  if (earn.last) { const [, m, d] = earn.last.split("-").map(Number); return nextEarn(`${m}/${d}`); }
+  return "";
+};
 const isNew = (since) => Boolean(since) && (Date.now() - new Date(`${since}T00:00:00`).getTime()) / 86400000 < NEW_DAYS;
 // 売買代金の表示。日本株は「1,234億円」、米国株は「56.7億ドル」
 const turnoverText = (market, v) => market === "jp"
@@ -782,6 +790,14 @@ function card(market, s, opts = {}) {
       }
     }
   }
+  // 持ち株・注目のカードには、その銘柄のニュース（新しい順に3本、残りは「あと○本」）と次の決算を出す
+  const plain = opts.own && !opts.note && !opts.rank && !opts.buzz;
+  const mineStock = plain && newsState.mine && newsState.mine.stocks ? newsState.mine.stocks[`${market}:${s.code}`] : null;
+  const nextText = mineStock ? ownNextEarn(mineStock.earn) : "";
+  const newsLi = (it) => `<li><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="src">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
+  const items = (mineStock && mineStock.items) || [];
+  const ownNews = items.length ? `<ul class="buzzt">${items.slice(0, 3).map(newsLi).join("")}</ul>`
+    + (items.length > 3 ? `<details class="more"><summary>あと${items.length - 3}本</summary><ul class="buzzt">${items.slice(3).map(newsLi).join("")}</ul></details>` : "") : "";
   const button = opts.drop
     ? `<button type="button" class="star drop" data-hold-market="${market}" data-code="${esc(s.code)}" aria-label="持ち株から外す">×</button>`
     : `<button type="button" class="star" data-fav-market="${market}" data-code="${esc(s.code)}" aria-pressed="${Boolean(fav)}" aria-label="${fav ? "注目から外す" : "注目に入れる"}">${fav ? "★" : "☆"}</button>`;
@@ -793,11 +809,13 @@ function card(market, s, opts = {}) {
       ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${nextEarn(opts.note.date) ? `・次の決算 ${nextEarn(opts.note.date)}` : ""}</div>` : ""}` : ""}
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
       ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
+      ${plain && nextText ? `<div class="since">次の決算 <b>${esc(nextText)}</b></div>` : ""}
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
     ${opts.buzz ? `<ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s ? `<span class="src">${esc(t.s)}</span>` : ""}</li>`).join("")}</ul>
     <a class="cardbody" href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>` : ""}
+    ${ownNews}
     ${button}
   </div>`;
 }
@@ -883,41 +901,6 @@ const newsItem = (it, mine) => {
 // 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
 const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")
   .replace(/[,.]/g, " ").replace(/\b(Inc|Corp|Corporation|Co|Company|Ltd|plc|Holdings?|Group|Class [A-Z])\b/g, "").trim();
-// 持ち株・注目の銘柄ごとのニュース。持ち株タブと★注目タブの一番下に出す（kind は "hold" か "fav"）
-function ownNewsHtml(kind) {
-  loadNews();
-  const label = kind === "hold" ? "持ち株" : "注目";
-  let html = `<h2>${label}のニュース</h2>`;
-  const mine = newsState.mine || {}, stocks = mine.stocks || {};
-  if (cloudLoading() || !cloudUser) return "";
-  if (newsState.mine === null) return html + `<p class="empty">読み込み中…</p>`;
-  if (newsState.error) return html + `<p class="empty">${esc(newsState.error)}</p>`;
-  // いま登録している銘柄だけを、新しいニュースのある銘柄から（注目タブでは、持ち株にも入っている銘柄は出さない）
-  const holdKeys = new Set(allHolds().map((x) => `${x.market}:${x.code}`));
-  const keys = (kind === "hold" ? allHolds() : allFavs()).map((x) => `${x.market}:${x.code}`)
-    .filter((k, i, a) => a.indexOf(k) === i && (kind === "hold" || !holdKeys.has(k)));
-  const latest = (k) => ((stocks[k] || {}).items || [])[0]?.d || "";
-  const boxes = keys.sort((a, b) => latest(b).localeCompare(latest(a))).map((k) => {
-    const [market, code] = k.split(":"), s = stocks[k];
-    const items = (s && s.items) || [];
-    const list = items.length ? `<ul class="news">${items.slice(0, 3).map((it) => newsItem(it)).join("")}</ul>`
-      + (items.length > 3 ? `<details><summary>あと${items.length - 3}本</summary><ul class="news">${items.slice(3).map((it) => newsItem(it)).join("")}</ul></details>` : "")
-      : `<p class="empty">${s ? "直近2週間のニュースはありません。" : "次の更新（1時間ごと）で集めます。"}</p>`;
-    return `<div class="newsbox"><div class="nh"><a href="${esc(detailUrl(market, code))}" target="_blank" rel="noopener">${esc((s && s.name) || code)}</a><span class="meta">${esc(code)}</span></div>${list}</div>`;
-  });
-  if (!boxes.length) return "";
-  html += boxes.join("");
-  if (mine.updated) html += `<p class="listhead">${agoText(mine.updated)}に更新</p>`;
-  return html;
-}
-function renderOwnNews(kind) {
-  const box = document.getElementById("ownnews");
-  const open = [...box.querySelectorAll("details")].map((d) => d.open);
-  box.innerHTML = kind ? ownNewsHtml(kind) : "";
-  box.hidden = !box.innerHTML;
-  box.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
-}
-
 function renderNews() {
   loadNews();
   const box = document.getElementById("news");
@@ -1001,7 +984,7 @@ function renderFound() {
 
 function render() {
   renderFound();
-  renderOwnNews(state.market === "hold" ? "hold" : state.market === "fav" ? "fav" : null);
+  if (state.market === "hold" || state.market === "fav") loadNews();
   document.querySelectorAll("[data-market]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.market === state.market)));
   const favs = allFavs(), holds = allHolds();
   const loading = cloudLoading();

@@ -483,6 +483,35 @@ def stock_news(market, code, name, log):
     return _recent(items, STOCK_DAYS, STOCK_COUNT)
 
 
+def next_earnings(market, code, prev, log):
+    """次の決算の手がかり。{"next": 予定日} か {"last": 前回の決算短信の日}、と {"checked": 調べた日}。
+    1日1回だけ調べる（同じ日は前のものを使う）。予定日は Yahoo Finance、無ければ日本株は適時開示の決算短信の日"""
+    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+    if prev and prev.get("checked") == today:
+        return prev
+    out = {}
+    try:
+        import yfinance as yf
+        dates = (yf.Ticker(f"{code}.T" if market == "jp" else code).calendar or {}).get("Earnings Date") or []
+        coming = sorted(str(d) for d in dates if str(d) >= today)
+        if coming:
+            out = {"next": coming[0]}
+    except Exception as e:
+        log(f"  {code}: 決算の予定日が読めませんでした（{e}）")
+    if not out and market == "jp" and code.isalnum() and len(code) == 4:
+        try:
+            res = _get(f"https://webapi.yanoshin.jp/webapi/tdnet/list/{urllib.parse.quote(code)}.json?limit=100")
+            days = [(row.get("Tdnet") or {}).get("pubdate", "")[:10] for row in res.json().get("items", [])
+                    if "決算短信" in ((row.get("Tdnet") or {}).get("title") or "")]
+            if days:
+                out = {"last": max(days)}
+        except Exception as e:
+            log(f"  {code}: 決算短信の日が読めませんでした（{e}）")
+    if not out:
+        return prev or {}
+    return {**out, "checked": today}
+
+
 # --- Firestore（サービスアカウントで読み書き。ページのルールとは別に、管理者として読み書きできる） ---
 
 class Firestore:
@@ -601,8 +630,10 @@ def main():
                 got = stock_news(market, code, name, log)
                 if got is None:
                     got = ((prev.get("stocks") or {}).get(f"{market}:{code}") or {}).get("items") or []
-                cache[(market, code)] = {"name": name, "sector": sector, "items": got}
-                log(f"  {market} {code} {name}: {len(got)} 本")
+                before = (prev.get("stocks") or {}).get(f"{market}:{code}") or {}
+                earn = next_earnings(market, code, before.get("earn"), log)
+                cache[(market, code)] = {"name": name, "sector": sector, "items": got, **({"earn": earn} if earn else {})}
+                log(f"  {market} {code} {name}: {len(got)} 本・決算 {earn}")
                 time.sleep(WAIT)
             stocks[f"{market}:{code}"] = {**cache[(market, code)], "kind": kind}
         # 持ち株のテーマ（持ち株の業種から。持ち株の多い業種を先に、4つまで）
