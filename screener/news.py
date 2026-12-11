@@ -480,7 +480,7 @@ def stock_news(market, code, name, log):
             items += _disclosures(code)
         except Exception as e:
             log(f"  {code}: 開示が読めませんでした（{e}）")
-    return _recent(items, STOCK_DAYS, STOCK_COUNT)
+    return _distinct_titles(_recent(items, STOCK_DAYS, 100), variants, STOCK_COUNT)  # 同じ話題の記事は新しい1本だけ
 
 
 def next_earnings(market, code, prev, log):
