@@ -194,6 +194,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .newsbox > .nh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .newsbox > .nh a, .newsbox > .nh .tn { color: var(--fg); font-weight: 600; text-decoration: none; }
 ul.news .ns b { color: var(--accent); font-weight: 600; }
+/* 「○社が報道」を押すと、同じ話題のほかの記事（会員でなくても読めることが多い出どころを先に）が開く */
+ul.news details.others > summary { display: inline-block; margin-top: 2px; font-size: 0.75rem; font-weight: 600; color: var(--accent); cursor: pointer; list-style: none; }
+ul.news details.others > summary::-webkit-details-marker { display: none; }
+ul.news details.others > summary::before { content: "▸ "; }
+ul.news details.others[open] > summary::before { content: "▾ "; }
+ul.news details.others ul { list-style: none; margin: 4px 0 2px; padding: 0 0 0 10px; border-left: 2px solid var(--line); }
+ul.news details.others li { display: block; padding: 4px 0; border-top: none; font-size: 0.8125rem; }
 .newsbox > .nh .meta { font-family: var(--font-num); font-size: 0.6875rem; color: var(--muted); }
 .newsbox details > summary { cursor: pointer; font-size: 0.8125rem; color: var(--accent); margin-top: 4px; }
 ul.news { list-style: none; margin: 0; padding: 0; }
@@ -870,7 +877,7 @@ function toggleClip(u) {
 const newsItem = (it, mine) => {
   shownNews.set(it.u, it);
   const on = isClipped(it.u);
-  return `<li${mine ? ' class="mine"' : ""}><span class="nb"><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}${it.n > 1 ? `・<b>${it.n}社が報道</b>` : ""}</span></span><button type="button" class="clip" data-clip="${esc(it.u)}" aria-pressed="${on}" aria-label="${on ? "保存を外す" : "保存する"}">${on ? "★" : "☆"}</button></li>`;
+  return `<li${mine ? ' class="mine"' : ""}><span class="nb"><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}${it.n > 1 && !(it.o || []).length ? `・<b>${it.n}社が報道</b>` : ""}</span>${(it.o || []).length ? `<details class="others"><summary>${it.n}社が報道（ほかの記事を見る）</summary><ul>${it.o.map((o) => `<li><a href="${esc(safeUrl(o.u))}" target="_blank" rel="noopener">${esc(o.t)}</a><span class="ns">${esc(o.s || "")}</span></li>`).join("")}</ul></details>` : ""}</span><button type="button" class="clip" data-clip="${esc(it.u)}" aria-pressed="${on}" aria-label="${on ? "保存を外す" : "保存する"}">${on ? "★" : "☆"}</button></li>`;
 };
 // 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
 const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")

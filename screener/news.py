@@ -138,6 +138,15 @@ def _bigrams(title):
     return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
+# 会員にならないと全文を読めないことが多い出どころ。同じ話題の記事では後ろに回す
+MEMBERS_ONLY = ["日本経済新聞", "日経", "Bloomberg", "ブルームバーグ", "ウォール・ストリート・ジャーナル", "WSJ", "東洋経済", "ダイヤモンド",
+                "朝日新聞", "毎日新聞", "読売新聞", "産経", "信濃毎日", "中日新聞", "フィナンシャル・タイムズ", "QUICK"]
+
+
+def _members_only(source):
+    return any(m in source for m in MEMBERS_ONLY)
+
+
 def _similar(a, b):
     """2文字ずつの組 a と b が、同じ話題の見出しといえるほど重なっているか"""
     both = len(a & b)
@@ -178,9 +187,18 @@ def _cluster(items):
             groups.append({"grams": [grams], "items": [it]})
     out = []
     for g in groups:
-        best = next((it for it in g["items"] if trusted(it)), None)
-        if best:
-            out.append({**best, "n": len({it["s"] for it in g["items"]})})
+        # 代表は、会員でなくても読めることが多い出どころを先に選ぶ
+        ok = sorted((it for it in g["items"] if trusted(it)), key=lambda it: _members_only(it["s"]))
+        if not ok:
+            continue
+        best = ok[0]
+        # 同じ話題を報じたほかの記事（出どころごとに1本、読めることが多い出どころを先に）。代表が会員向けでも、こちらで読める
+        others, seen = [], {best["s"]}
+        for it in sorted(g["items"], key=lambda it: (_members_only(it["s"]), not trusted(it))):
+            if it["s"] not in seen:
+                seen.add(it["s"])
+                others.append({"t": it["t"], "u": it["u"], "s": it["s"]})
+        out.append({**best, "n": len(seen), **({"o": others[:8]} if others else {})})
     return out
 
 
