@@ -222,8 +222,14 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 #found .acts { display: flex; gap: 8px; margin-top: 8px; }
 #found .acts button { appearance: none; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 0.8125rem; cursor: pointer; }
 #found .acts button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.card ul.buzzt { margin: 4px 0 6px; padding-left: 1.1em; font-size: 0.75rem; color: var(--muted); line-height: 1.5; }
-.card ul.buzzt li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 話題のカードの見出しは、それぞれ記事へのリンク（カードのほかの所は株探へ） */
+.card ul.buzzt { margin: 0; padding: 2px 12px 2px calc(12px + 1.1em); font-size: 0.8125rem; color: var(--muted); line-height: 1.5; }
+.card ul.buzzt li { padding: 3px 0; }
+.card ul.buzzt a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card ul.buzzt a:hover { text-decoration-color: var(--accent); color: var(--accent); }
+.card ul.buzzt .src { display: block; font-size: 0.6875rem; color: var(--muted); }
+.card > a.cardbody { padding-top: 0; }
 .empty { margin: 8px 0; color: var(--muted); font-size: 0.875rem; }
 .card .top, .card .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .card .name { min-width: 0; font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -387,6 +393,8 @@ const FRAMES = {
   w: { name: "週足", ma: ["13週線", "26週線", "52週線"], sizes: [13, 26, 52], ago: "週前" },
 };
 
+// 外から来た URL は http(s) のものだけ使う
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u || "")) ? u : "#");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // 株価の表示。日本株は「1,234円」、米国株は「$12.34」
 const money = (market, v) => market === "jp"
@@ -775,10 +783,12 @@ function card(market, s, opts = {}) {
       ${since}
       ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${opts.note.since ? `・${shortDate(opts.note.since)}から` : ""}</div>` : ""}` : ""}
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
-      ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div><ul class="buzzt">${opts.buzz.titles.map((t) => `<li>${esc(t.t)}</li>`).join("")}</ul>` : ""}
+      ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
-      ${s.body ?? chart(s)}
+      ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
+    ${opts.buzz ? `<ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s ? `<span class="src">${esc(t.s)}</span>` : ""}</li>`).join("")}</ul>
+    <a class="cardbody" href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>` : ""}
     ${button}
   </div>`;
 }
@@ -859,7 +869,7 @@ function toggleClip(u) {
 const newsItem = (it, mine) => {
   shownNews.set(it.u, it);
   const on = isClipped(it.u);
-  return `<li${mine ? ' class="mine"' : ""}><span class="nb"><a href="${esc(it.u)}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}${it.n > 1 ? `・<b>${it.n}社が報道</b>` : ""}</span></span><button type="button" class="clip" data-clip="${esc(it.u)}" aria-pressed="${on}" aria-label="${on ? "保存を外す" : "保存する"}">${on ? "★" : "☆"}</button></li>`;
+  return `<li${mine ? ' class="mine"' : ""}><span class="nb"><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="ns">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}${it.n > 1 ? `・<b>${it.n}社が報道</b>` : ""}</span></span><button type="button" class="clip" data-clip="${esc(it.u)}" aria-pressed="${on}" aria-label="${on ? "保存を外す" : "保存する"}">${on ? "★" : "☆"}</button></li>`;
 };
 // 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
 const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")
