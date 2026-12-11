@@ -214,7 +214,8 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 #search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #searchlist { position: absolute; z-index: 20; left: 0; right: 0; margin: 4px 0 0; padding: 4px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); }
 #searchlist button { display: flex; gap: 10px; width: 100%; padding: 8px 14px; border: none; background: none; color: var(--fg); font: inherit; font-size: 0.875rem; text-align: left; cursor: pointer; }
-#searchlist button:hover, #searchlist button:focus-visible { background: var(--bg); }
+#searchlist button:hover, #searchlist button:focus-visible, #searchlist button.active { background: var(--bg); }
+#searchlist button.active { box-shadow: inset 3px 0 0 var(--accent); }
 #searchlist .c { font-family: var(--font-num); color: var(--muted); min-width: 4.5em; }
 #searchlist .m { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
 #searchlist li.none { padding: 8px 14px; color: var(--muted); font-size: 0.8125rem; }
@@ -1141,6 +1142,25 @@ document.querySelector("main").addEventListener("click", (e) => {
 });
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("searchbox").addEventListener("input", showSearch);
+// 候補はキーボードでも選べる: ↓↑で動かし、Enter で決める（どれも選んでいなければ一番上）、Esc で閉じる。
+// 日本語の変換中（isComposing）の Enter や矢印は、変換のためのものなので何もしない
+document.getElementById("searchbox").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const list = document.getElementById("searchlist");
+  const items = [...list.querySelectorAll("button[data-pick-market]")];
+  if (e.key === "Escape") { list.hidden = true; return; }
+  if (list.hidden || !items.length) return;
+  const at = items.findIndex((b) => b.classList.contains("active"));
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const next = e.key === "ArrowDown" ? (at + 1) % items.length : (at <= 0 ? items.length : at) - 1;
+    items.forEach((b, i) => b.classList.toggle("active", i === next));
+    items[next].scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    items[Math.max(0, at)].click();
+  }
+});
 document.getElementById("searchbox").addEventListener("focus", () => { loadNames(); showSearch(); });
 document.addEventListener("click", (e) => { if (!e.target.closest("#search")) document.getElementById("searchlist").hidden = true; });
 document.getElementById("disconnect").addEventListener("click", () => {
