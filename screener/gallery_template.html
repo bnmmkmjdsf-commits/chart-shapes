@@ -416,6 +416,8 @@ const detailUrl = (market, code) => market === "jp"
 
 // 業績タブに入った日（since。"2026-11-20"）から NEW_DAYS 日のあいだは「新」を付ける
 const NEW_DAYS = 3;
+// 次の決算の時期の見当。決算はだいたい3か月ごとなので、発表日（"11/04"）の3か月後の月（"2月ごろ"）
+const nextEarn = (date) => { const m = Number(String(date || "").split("/")[0]); return m >= 1 && m <= 12 ? `${(m + 2) % 12 + 1}月ごろ` : ""; };
 const isNew = (since) => Boolean(since) && (Date.now() - new Date(`${since}T00:00:00`).getTime()) / 86400000 < NEW_DAYS;
 // 売買代金の表示。日本株は「1,234億円」、米国株は「56.7億ドル」
 const turnoverText = (market, v) => market === "jp"
@@ -788,7 +790,7 @@ function card(market, s, opts = {}) {
       <div class="top"><span class="nm">${opts.note && isNew(opts.note.since) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span>${against}</div>
       <div class="meta"><span class="id">${esc(s.code)}${now != null ? `<span class="price">${money(market, now)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>
       ${since}
-      ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}</div>` : ""}` : ""}
+      ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${nextEarn(opts.note.date) ? `・次の決算 ${nextEarn(opts.note.date)}` : ""}</div>` : ""}` : ""}
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
       ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
