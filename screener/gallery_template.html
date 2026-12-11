@@ -813,8 +813,8 @@ function card(market, s, opts = {}) {
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
-    ${opts.buzz ? `<ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s ? `<span class="src">${esc(t.s)}</span>` : ""}</li>`).join("")}</ul>
-    <a class="cardbody" href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>` : ""}
+    ${opts.buzz ? `<a class="cardbody" href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>
+    <ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s ? `<span class="src">${esc(t.s)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${ownNews}
     ${button}
   </div>`;
