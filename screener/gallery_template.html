@@ -415,9 +415,10 @@ const pct = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1)
 // 指標タブに並べる指数と指標（コードは gallery.py の INDEXES）。y は Yahoo Finance の記号（詳しいページへのリンク）、
 // f は値の出し方（num: 数だけ、yen: 円、usd: ドル、rate: 利回り%。rate の前日比は差で出す）
 const INDICATORS = [
-  { m: "jp", c: "N225", y: "^N225", f: "num", n: "日経平均" }, { m: "jp", c: "TOPIX", y: "1306.T", f: "yen", n: "TOPIX（連動ETF）" },
+  { m: "jp", c: "N225", y: "^N225", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", f: "num", n: "日経平均先物（CME）" },
+  { m: "jp", c: "TOPIX", y: "1306.T", f: "yen", n: "TOPIX（連動ETF）" },
   { m: "us", c: "DJI", y: "^DJI", f: "num", n: "NYダウ" }, { m: "us", c: "SPX", y: "^GSPC", f: "num", n: "S&P500" },
-  { m: "us", c: "IXIC", y: "^IXIC", f: "num", n: "ナスダック総合" }, { m: "us", c: "NDX", y: "^NDX", f: "num", n: "ナスダック100" },
+  { m: "us", c: "NDX", y: "^NDX", f: "num", n: "ナスダック100" },
   { m: "jp", c: "USDJPY", y: "JPY=X", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", f: "yen", n: "ユーロ円" },
   { m: "us", c: "US10Y", y: "^TNX", f: "rate", n: "米国10年債の利回り" }, { m: "us", c: "VIX", y: "^VIX", f: "num", n: "VIX（恐怖指数）" },
   { m: "us", c: "CRUDE", y: "CL=F", f: "usd", n: "原油（WTI）" }, { m: "us", c: "XAU", y: "GC=F", f: "usd", n: "金" },
