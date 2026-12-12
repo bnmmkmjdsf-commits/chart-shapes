@@ -180,6 +180,7 @@ Windows のパス長制限を避けるため、仮想環境はプロジェクト
 | `screener/earnings.py`, `earnings.json` | 株探の決算速報（日本株）と Yahoo Finance の決算の予定表（米国株）から、業績の良い銘柄と悪い銘柄を拾う |
 | `screener/gallery.py`, `screener/gallery_template.html` | ページの書き出しと、ページの見た目 |
 | `screener/watch.py`, `firebase.json` | ページに埋め込む Firebase（Google ログインと☆・持ち株のクラウド）の設定 |
+| `CLAUDE.md` | カードの基本形と進め方の決まり（Claude が読む） |
 | `screener/news.py`, `requirements-news.txt` | ニュースタブ（経済ニュースの news.json と、持ち株・注目のニュースの Firestore の news/{id}） |
 | `screener/page.py` | ページ（index.html）と version.json の書き出し |
 | `screener/published.py`, `screener/retemplate.py` | 公開中のページのデータを取り出す・それを使ってページだけ作り直す |
