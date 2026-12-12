@@ -459,8 +459,7 @@ const isNew = (since) => Boolean(since) && (Date.now() - new Date(`${since}T00:0
 const turnoverText = (market, v) => market === "jp"
   ? `${Math.round(v / 1e8).toLocaleString()}億円`
   : `${(v / 1e8).toLocaleString("en-US", { maximumFractionDigits: 1 })}億ドル`;
-// ★注目で比べる指数と、「逆行」とみなす動きの大きさ（%）。全体・業種・銘柄のどれもこれ以上動いたときだけ札を出す
-const INDEX_NAME = { jp: "日経平均", us: "ナスダック100" };
+// ★注目で「逆行」とみなす動きの大きさ（%）。全体（指数）・業種・銘柄のどれもこれ以上動いたときだけ札を出す
 const REVERSE = 1;
 const today = () => { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const priceOf = (market, code) => (DATA[market].prices || {})[code] ?? null;
@@ -805,23 +804,18 @@ function card(market, s, opts = {}) {
     const change = (now / fav.price - 1) * 100;
     const cls = (v) => (v >= 0.05 ? "gain" : v <= -0.05 ? "loss" : "");
     since = `<div class="since">${esc(fav.from || fav.added)} に☆を付けてから <b class="${cls(change)}">${pct(change)}</b></div>`;
-    // 同じ間の全体（指数）と同じ業種。全体も業種も下げたのに上げたら「逆行高」、その逆は「逆行安」
+    // 同じ間の全体（指数）と同じ業種（行には出さない）。全体も業種も下げたのに上げたら「逆行高」、その逆は「逆行安」の札
     const t = s.sector ? trendSince(market, fav.from || fav.added, s.sector) : null;
-    if (t && (t.index != null || t.sector != null)) {
-      const parts = [];
-      if (t.index != null) parts.push(`${INDEX_NAME[market]} <b class="${cls(t.index)}">${pct(t.index)}</b>`);
-      if (t.sector != null) parts.push(`${esc(s.sector)} <b class="${cls(t.sector)}">${pct(t.sector)}</b>`);
-      since += `<div class="since">同じ間に ${parts.join("・")}</div>`;
-      if (t.index != null && t.sector != null) {
-        if (change >= REVERSE && t.index <= -REVERSE && t.sector <= -REVERSE) against = `<span class="badge cu">逆行高</span>`;
-        if (change <= -REVERSE && t.index >= REVERSE && t.sector >= REVERSE) against = `<span class="badge cd">逆行安</span>`;
-      }
+    if (t && t.index != null && t.sector != null) {
+      if (change >= REVERSE && t.index <= -REVERSE && t.sector <= -REVERSE) against = `<span class="badge cu">逆行高</span>`;
+      if (change <= -REVERSE && t.index >= REVERSE && t.sector >= REVERSE) against = `<span class="badge cd">逆行安</span>`;
     }
   }
   // 持ち株・注目のカードには、その銘柄のニュース（新しい順に3本、残りは「あと○本」）と次の決算を出す
   const plain = opts.own && !opts.note && !opts.rank && !opts.buzz && opts.quote === undefined;
   const mineStock = plain && newsState.mine && newsState.mine.stocks ? newsState.mine.stocks[`${market}:${s.code}`] : null;
   const nextText = mineStock ? ownNextEarn(mineStock.earn) : "";
+  const talk = plain ? buzzCountOf(market, s.code) : null;
   const newsLi = (it) => `<li><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="src">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
   const items = (mineStock && mineStock.items) || [];
   const ownNews = items.length ? `<ul class="buzzt">${items.slice(0, 3).map(newsLi).join("")}</ul>`
@@ -841,6 +835,7 @@ function card(market, s, opts = {}) {
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
       ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
       ${plain && nextText ? `<div class="since">次の決算 <b>${esc(nextText)}</b></div>` : ""}
+      ${talk ? `<div class="since">今日の記事 <b>${talk.count}本</b>${talk.days ? `（いつもは1日 ${talk.usual}本）` : ""}</div>` : ""}
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
@@ -868,6 +863,21 @@ function ownCard(market, code, opts = {}, known = {}) {
 // どちらも GitHub Actions（news.yml）が1時間ごとに作る。タブを開いたときに読み、10分たっていたら読み直す
 const NEWS_TTL = 10 * 60 * 1000;
 const buzzState = { data: null, at: 0 };
+// buzz.json を読む（話題タブと、持ち株・注目の「今日の記事」に使う）。10分たっていたら読み直す
+function loadBuzz() {
+  if (buzzState.at && Date.now() - buzzState.at <= NEWS_TTL) return;
+  buzzState.at = Date.now();
+  fetch(`buzz.json?t=${Date.now()}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
+    .then((d) => { buzzState.data = d; render(); });
+}
+// 1銘柄の、今日の記事の見出しに名前が出た本数と、いつもの1日の本数（buzz.json の days。話題タブと同じ数え方）
+function buzzCountOf(market, code) {
+  const days = (buzzState.data && buzzState.data.days) || {}, keys = Object.keys(days).sort();
+  if (!keys.length) return null;
+  const key = `${market}:${code}`, today = keys[keys.length - 1], past = keys.slice(0, -1);
+  const usual = past.length ? past.reduce((sum, d) => sum + (days[d][key] || 0), 0) / past.length : 0;
+  return { count: days[today][key] || 0, usual: Math.round(usual * 10) / 10, days: past.length };
+}
 const newsState = { general: null, generalAt: 0, mine: null, mineAt: 0, mineUid: null, error: "" };
 const agoText = (iso) => {
   if (!iso) return "";
@@ -1015,7 +1025,7 @@ function renderFound() {
 
 function render() {
   renderFound();
-  if (state.market === "hold" || state.market === "fav") loadNews();
+  if (state.market === "hold" || state.market === "fav") { loadNews(); loadBuzz(); }
   document.querySelectorAll("[data-market]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.market === state.market)));
   const favs = allFavs(), holds = allHolds();
   const loading = cloudLoading();
@@ -1076,11 +1086,7 @@ function render() {
 
   if (state.market === "buzz") {
     // 話題タブ。buzz.json（news.yml が1時間ごとに作る）の、記事の見出しに名前が出てきた回数がいつもより急に増えた銘柄
-    if (!buzzState.at || Date.now() - buzzState.at > NEWS_TTL) {
-      buzzState.at = Date.now();
-      fetch(`buzz.json?t=${Date.now()}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
-        .then((d) => { buzzState.data = d; render(); });
-    }
+    loadBuzz();
     const d = buzzState.data, list = (d && d.stocks) || [], days = (d && d.history_days) || 0;
     sub.textContent = `今日のニュースの見出しに、いつもより多く名前が出てきた銘柄${days < 7 ? `（記録がまだ${days}日ぶんなので、しばらくは記事の多い順に近いです）` : ""}`;
     head.innerHTML = list.length ? `<strong>${list.length}銘柄</strong>いつもより増えた順${d.updated ? `・${agoText(d.updated)}に更新` : ""}` : "";
