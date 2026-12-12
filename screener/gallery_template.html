@@ -412,14 +412,15 @@ const money = (market, v) => market === "jp"
   ? `${v.toLocaleString("ja-JP", { maximumFractionDigits: 1 })}円`
   : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1) + "%";
-// 指標タブに並べる指数と指標（コードは gallery.py の INDEXES）。y は Yahoo Finance の記号（詳しいページへのリンク）、
+// 指標タブに並べる指数と指標（コードは gallery.py の INDEXES）。k は株探のページ（カードを押すと開く）。
+// 株探に無いもの（先物・金利・VIX・商品・ビットコイン）は y の Yahoo Finance のページを開く。
 // f は値の出し方（num: 数だけ、yen: 円、usd: ドル、rate: 利回り%。rate の前日比は差で出す）
 const INDICATORS = [
-  { m: "jp", c: "N225", y: "^N225", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", f: "num", n: "日経平均先物（CME）" },
-  { m: "jp", c: "TOPIX", y: "1306.T", f: "yen", n: "TOPIX（連動ETF）" },
-  { m: "us", c: "DJI", y: "^DJI", f: "num", n: "NYダウ" }, { m: "us", c: "SPX", y: "^GSPC", f: "num", n: "S&P500" },
-  { m: "us", c: "NDX", y: "^NDX", f: "num", n: "ナスダック100" },
-  { m: "jp", c: "USDJPY", y: "JPY=X", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", f: "yen", n: "ユーロ円" },
+  { m: "jp", c: "N225", y: "^N225", k: "https://kabutan.jp/stock/?code=0000", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", f: "num", n: "日経平均先物（CME）" },
+  { m: "jp", c: "TOPIX", y: "1306.T", k: "https://kabutan.jp/stock/?code=0010", f: "yen", n: "TOPIX（連動ETF）" },
+  { m: "us", c: "DJI", y: "^DJI", k: "https://kabutan.jp/stock/?code=0800", f: "num", n: "NYダウ" }, { m: "us", c: "SPX", y: "^GSPC", k: "https://us.kabutan.jp/indexes/^GSPC", f: "num", n: "S&P500" },
+  { m: "us", c: "NDX", y: "^NDX", k: "https://us.kabutan.jp/indexes/^NDX", f: "num", n: "ナスダック100" },
+  { m: "jp", c: "USDJPY", y: "JPY=X", k: "https://kabutan.jp/stock/?code=0950", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", k: "https://kabutan.jp/stock/?code=0951", f: "yen", n: "ユーロ円" },
   { m: "us", c: "US10Y", y: "^TNX", f: "rate", n: "米国10年債の利回り" }, { m: "us", c: "VIX", y: "^VIX", f: "num", n: "VIX（恐怖指数）" },
   { m: "us", c: "CRUDE", y: "CL=F", f: "usd", n: "原油（WTI）" }, { m: "us", c: "XAU", y: "GC=F", f: "usd", n: "金" },
   { m: "us", c: "BTCUSD", y: "BTC-USD", f: "usd", n: "ビットコイン" },
@@ -1068,7 +1069,7 @@ function render() {
   if (state.market === "idx") {
     sub.textContent = "主な指標（株価指数・為替・金利・商品）。前日比は前の取引日の終値から";
     head.innerHTML = `<strong>${INDICATORS.length}指標</strong>チャートは週足`;
-    grid.innerHTML = INDICATORS.map((ind) => ownCard(ind.m, ind.c, { quote: quoteOf(ind), url: `https://finance.yahoo.com/quote/${encodeURIComponent(ind.y)}` }, { name: ind.n })).join("");
+    grid.innerHTML = INDICATORS.map((ind) => ownCard(ind.m, ind.c, { quote: quoteOf(ind), url: ind.k || `https://finance.yahoo.com/quote/${encodeURIComponent(ind.y)}` }, { name: ind.n })).join("");
     document.getElementById("more").hidden = true;
     return;
   }
