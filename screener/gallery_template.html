@@ -416,8 +416,7 @@ const pct = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1)
 // f は値の出し方（num: 数だけ、yen: 円、usd: ドル、rate: 利回り%。rate の前日比は差で出す）
 const INDICATORS = [
   { m: "jp", c: "N225", y: "^N225", k: "https://kabutan.jp/stock/?code=0000", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", f: "num", n: "日経平均先物（CME）" },
-  { m: "jp", c: "TOPIX", y: "1306.T", k: "https://kabutan.jp/stock/?code=0010", f: "yen", n: "TOPIX（連動ETF）" },
-  { m: "us", c: "DJI", y: "^DJI", k: "https://kabutan.jp/stock/?code=0800", f: "num", n: "NYダウ" }, { m: "us", c: "SPX", y: "^GSPC", k: "https://us.kabutan.jp/indexes/^GSPC", f: "num", n: "S&P500" },
+  { m: "us", c: "SPX", y: "^GSPC", k: "https://us.kabutan.jp/indexes/^GSPC", f: "num", n: "S&P500" },
   { m: "us", c: "NDX", y: "^NDX", k: "https://us.kabutan.jp/indexes/^NDX", f: "num", n: "ナスダック100" },
   { m: "jp", c: "USDJPY", y: "JPY=X", k: "https://kabutan.jp/stock/?code=0950", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", k: "https://kabutan.jp/stock/?code=0951", f: "yen", n: "ユーロ円" },
   { m: "us", c: "US10Y", y: "^TNX", f: "rate", n: "米国10年債の利回り" }, { m: "us", c: "VIX", y: "^VIX", f: "num", n: "VIX（恐怖指数）" },
