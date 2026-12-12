@@ -75,7 +75,17 @@ INFO = {"jp": _jp_info, "us": _us_info}
 
 # 株価の指数。個別銘柄と同じように、持ち株と注目のカードにチャートと抜けの札を出す。
 # {表に出すコード: (Yahoo の記号, 名前, 業種欄の表示)}
-INDEXES = {"jp": {"N225": ("^N225", "日経平均", "指数")}, "us": {"NDX": ("^NDX", "ナスダック100", "指数")}}
+# 指数と主な指標（コード: (Yahoo の記号, 名前, 業種)）。先頭はその市場の全体を表す指数（★注目の比べる用）。
+# 指標タブに並べ、銘柄と同じようにチャートのファイルも作る。コードは本物の銘柄（CL はコルゲートなど）と重ならないものにする。TOPIX は Yahoo に無いので、連動する ETF（1306）で代える
+INDEXES = {
+    "jp": {"N225": ("^N225", "日経平均", "指数"), "TOPIX": ("1306.T", "TOPIX（連動ETF）", "指数"),
+           "USDJPY": ("JPY=X", "ドル円", "為替"), "EURJPY": ("EURJPY=X", "ユーロ円", "為替")},
+    "us": {"NDX": ("^NDX", "ナスダック100", "指数"), "DJI": ("^DJI", "NYダウ", "指数"), "SPX": ("^GSPC", "S&P500", "指数"),
+           "IXIC": ("^IXIC", "ナスダック総合", "指数"), "US10Y": ("^TNX", "米国10年債の利回り", "金利"),
+           "VIX": ("^VIX", "VIX（恐怖指数）", "指数"), "CRUDE": ("CL=F", "原油（WTI）", "商品"), "XAU": ("GC=F", "金", "商品"),
+           "BTCUSD": ("BTC-USD", "ビットコイン", "暗号資産")},
+}
+INDEX_SYMBOLS = {symbol for table in INDEXES.values() for symbol, _, _ in table.values()}
 
 
 def _symbol(market, code):
@@ -137,7 +147,7 @@ def _rank(info, daily, market):
     close, volume = daily["close"], daily["volume"]
     at = -1 if _day_done(close.index[-1], market) else -2
     turnover = (close.iloc[at] * volume.iloc[at]).reindex(info.index).dropna()
-    turnover = turnover[[not symbol.startswith("^") for symbol in turnover.index]]
+    turnover = turnover[[symbol not in INDEX_SYMBOLS for symbol in turnover.index]]
     stocks = []
     for symbol, value in turnover.nlargest(RANK_COUNT).items():
         row, now, before = info.loc[symbol], close.iloc[at][symbol], close.iloc[at - 1][symbol]
@@ -200,7 +210,7 @@ def _write_stock(folder, code, data):
     (folder / f"{code}.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
-def _stock_files(info, frames, folder):
+def _stock_files(info, frames, folder, extra=None):
     """持ち株と注目のカード用に、株価を取った全銘柄のチャートを、銘柄ごとのファイル（コード.json）に書き出す。
 
     どの銘柄が登録されるかはページを作る側では分からない。全銘柄ぶんをページに埋め込むと重いので、
@@ -212,9 +222,10 @@ def _stock_files(info, frames, folder):
         old.unlink()
     stocks = {}
     symbols = set(info.index)
-    for frame, bars in frames.items():
-        for symbol, chart in _charts(frame, bars, symbols).items():
-            stocks.setdefault(symbol, {})[frame] = chart
+    for source in [frames, extra or {}]:  # extra は株とは別に取った為替などの足（同じ形）
+        for frame, bars in source.items():
+            for symbol, chart in _charts(frame, bars, symbols).items():
+                stocks.setdefault(symbol, {})[frame] = chart
     names = {}
     for symbol, charts in stocks.items():
         row = info.loc[symbol]
@@ -236,21 +247,46 @@ def _prices(info, daily):
     return {info.at[symbol, "code"]: round(float(value), 2) for symbol, value in close.items()}
 
 
+def _quotes(market, daily):
+    """指標タブの、指数と指標の {コード: [今の値, 前の日の値]}（前日比に使う）"""
+    out = {}
+    for code, (symbol, _, _) in INDEXES[market].items():
+        if symbol in daily["close"].columns:
+            close = daily["close"][symbol].dropna()
+            if len(close) >= 2:
+                out[code] = [float(f"{close.iloc[-1]:.6g}"), float(f"{close.iloc[-2]:.6g}")]
+    return out
+
+
 def _build(market, log, site):
     """1つの市場の株価を取り直して、ページに載せるデータを作る。銘柄ごとのチャートのファイルは site の下に書き出す"""
     info = _with_indexes(market, INFO[market](log))
     wide = info.index[(info["market_cap"] >= HOLD_MIN_MARKET_CAP[market]) & info["price"].notna()].tolist()
-    wide += [symbol for symbol, _, _ in INDEXES[market].values()]  # 指数は時価総額も株価も無いので、決め打ちで入れる
+    # 指数は時価総額も株価も無いので、決め打ちで入れる。為替・先物・暗号資産は土日や祝日にも足があり、
+    # 株と同じ表に入れると株の空の日ができてしまうので、別に取る（extra）
+    indexes = [symbol for symbol, _, _ in INDEXES[market].values()]
+    off_hours = [symbol for symbol in indexes if "=" in symbol or symbol.endswith("-USD")]
+    wide += [symbol for symbol in indexes if symbol not in off_hours]
     log(f"{market}: 株価を取るのは {len(wide):,} 銘柄。日足を取得中...")
     daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # 週足（52週線とチャートの52本）を作れるよう2年取る
     _fill_live_close(daily, info["price"])
     weekly = prices.to_weekly(daily)  # 週足は日足から作る（別に取らない）
-    count = _stock_files(info, {"w": weekly}, site / STOCK_DIR / market)
+    extra_daily = extra_weekly = None
+    if off_hours:
+        try:
+            extra_daily = prices.fetch_bars(off_hours, "1d", "2y", "為替など", log)
+            extra_weekly = prices.to_weekly(extra_daily)
+        except Exception as error:  # 取れなくても、株のほうは作る
+            log(f"{market}: 為替などが取れませんでした（{error}）")
+    count = _stock_files(info, {"w": weekly}, site / STOCK_DIR / market, {"w": extra_weekly} if extra_weekly else None)
     log(f"{market}: 銘柄ごとのチャートのファイルを {count:,} 個書き出しました")
     _write_trend(info, daily, site / STOCK_DIR / market, market, log)
     # cross は持ち株と注目のカードの札、prices は今の株価（☆を付けてからの値動きと、持ち株に足すコードの確かめに使う）
     # built は株価を取り直した時刻。ページは銘柄ごとのファイルをこの値つきで読み、前に読んだ古いファイルを使い回さない
-    result = {"cross": _crosses(info, weekly, market), "prices": _prices(info, daily),
+    extra_quotes = _quotes(market, extra_daily) if extra_daily else {}
+    result = {"cross": {**_crosses(info, weekly, market), **(_crosses(info, extra_weekly, market) if extra_weekly else {})},
+              "prices": {**_prices(info, daily), **{code: round(q[0], 4) for code, q in extra_quotes.items()}},
+              "quotes": {**_quotes(market, daily), **extra_quotes},
               "built": pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M")}
     if market == "jp":
         # 日本株の業績タブ（株探の決算速報で、好決算と、良くなった決算（改善）のあと株価が上がった銘柄）
@@ -326,7 +362,7 @@ def _write_trend(info, daily, folder, market, log):
     out = {"dates": [d.strftime("%Y-%m-%d") for d in close.index],
            "index": [_round(v) for v in close[index_symbol].ffill()] if index_symbol in close.columns else [],
            "sectors": {}}
-    liquid = info[(info.index.isin(turnover[turnover >= TREND_MIN_TURNOVER[market]].index)) & (info["sector"] != "指数")]
+    liquid = info[(info.index.isin(turnover[turnover >= TREND_MIN_TURNOVER[market]].index)) & ~info.index.isin(INDEX_SYMBOLS)]
     for sector, members in liquid.groupby("sector").groups.items():
         cols = [c for c in members if c in rets.columns]
         if len(cols) < 3:

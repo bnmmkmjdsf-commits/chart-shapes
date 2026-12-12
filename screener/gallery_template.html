@@ -249,6 +249,7 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 .card .meta .off { flex: none; }
 .card .sector { margin-left: 8px; font-family: var(--font-body); }
 .card .price { margin-left: 8px; color: var(--fg); }
+.card .price:first-child { margin-left: 0; }
 .card svg { display: block; width: 100%; height: auto; margin-top: 6px; }
 /* 持ち株と注目: 抜けの札、銘柄を足す欄 */
 .badge { flex: none; font-size: 0.75rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
@@ -265,7 +266,7 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 }
 .holdadd input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* タブが6つあるので、狭いスマホでは文字と余白を少し詰めて1行に収める。それでも入らない画面では、タブの列の中だけ横に動かせる */
-.market button { padding-inline: clamp(5px, 1.6vw, 14px); font-size: clamp(0.75rem, 3.5vw, 0.875rem); }
+.market button { padding-inline: clamp(3px, 1.1vw, 14px); font-size: clamp(0.6875rem, 3.3vw, 0.875rem); }
 .market { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .market::-webkit-scrollbar { display: none; }
 .up line, .up rect { stroke: var(--up); fill: var(--up); }
@@ -321,6 +322,7 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 
   <div class="tabs">
   <div class="market" role="tablist" aria-label="市場">
+    <button type="button" role="tab" id="tab-idx" data-market="idx" aria-selected="false">指標</button>
     <button type="button" role="tab" id="tab-buzz" data-market="buzz" aria-selected="true">話題</button>
     <button type="button" role="tab" id="tab-rank" data-market="rank" aria-selected="false">売買代金</button>
     <button type="button" role="tab" id="tab-earn" data-market="earn" aria-selected="false">業績</button>
@@ -388,7 +390,7 @@ let resumeY = 0;
 try {
   const saved = JSON.parse(sessionStorage.getItem(RESUME_KEY) || "null");
   sessionStorage.removeItem(RESUME_KEY);
-  if (saved && ["rank", "earn", "fav", "hold", "news", "buzz"].includes(saved.market)) {
+  if (saved && ["rank", "earn", "fav", "hold", "news", "buzz", "idx"].includes(saved.market)) {
     state.market = saved.market;
     if (["jp", "us"].includes(saved.earnMarket)) state.earnMarket = saved.earnMarket;
     if (["good", "improve"].includes(saved.shape)) state.shape = saved.shape;
@@ -410,6 +412,30 @@ const money = (market, v) => market === "jp"
   ? `${v.toLocaleString("ja-JP", { maximumFractionDigits: 1 })}円`
   : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1) + "%";
+// 指標タブに並べる指数と指標（コードは gallery.py の INDEXES）。y は Yahoo Finance の記号（詳しいページへのリンク）、
+// f は値の出し方（num: 数だけ、yen: 円、usd: ドル、rate: 利回り%。rate の前日比は差で出す）
+const INDICATORS = [
+  { m: "jp", c: "N225", y: "^N225", f: "num", n: "日経平均" }, { m: "jp", c: "TOPIX", y: "1306.T", f: "yen", n: "TOPIX（連動ETF）" },
+  { m: "us", c: "DJI", y: "^DJI", f: "num", n: "NYダウ" }, { m: "us", c: "SPX", y: "^GSPC", f: "num", n: "S&P500" },
+  { m: "us", c: "IXIC", y: "^IXIC", f: "num", n: "ナスダック総合" }, { m: "us", c: "NDX", y: "^NDX", f: "num", n: "ナスダック100" },
+  { m: "jp", c: "USDJPY", y: "JPY=X", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", f: "yen", n: "ユーロ円" },
+  { m: "us", c: "US10Y", y: "^TNX", f: "rate", n: "米国10年債の利回り" }, { m: "us", c: "VIX", y: "^VIX", f: "num", n: "VIX（恐怖指数）" },
+  { m: "us", c: "CRUDE", y: "CL=F", f: "usd", n: "原油（WTI）" }, { m: "us", c: "XAU", y: "GC=F", f: "usd", n: "金" },
+  { m: "us", c: "BTCUSD", y: "BTC-USD", f: "usd", n: "ビットコイン" },
+];
+const quoteText = (f, v) => {
+  const n = v.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: v < 1000 ? 2 : 0 });
+  return f === "yen" ? `${n}円` : f === "usd" ? `$${n}` : f === "rate" ? `${v.toFixed(2)}%` : n;
+};
+// 指標のカードに出す {text: 今の値, change: 前日比の文字, cls: 色}。値が無ければ null
+function quoteOf(ind) {
+  const q = (DATA[ind.m].quotes || {})[ind.c];
+  if (!q) return null;
+  const [now, prev] = q, diff = ind.f === "rate" ? now - prev : (now / prev - 1) * 100;
+  const cls = diff >= 0.005 ? "gain" : diff <= -0.005 ? "loss" : "";
+  const change = ind.f === "rate" ? `${diff > 0 ? "+" : diff < 0 ? "−" : "±"}${Math.abs(diff).toFixed(2)}` : pct(diff);
+  return { text: quoteText(ind.f, now), change, cls };
+}
 // 銘柄の詳細は株探へ。米国株のクラス株は株探では BRK-B ではなく BRK.B の形
 const detailUrl = (market, code) => market === "jp"
   ? `https://kabutan.jp/stock/?code=${encodeURIComponent(code)}`
@@ -791,7 +817,7 @@ function card(market, s, opts = {}) {
     }
   }
   // 持ち株・注目のカードには、その銘柄のニュース（新しい順に3本、残りは「あと○本」）と次の決算を出す
-  const plain = opts.own && !opts.note && !opts.rank && !opts.buzz;
+  const plain = opts.own && !opts.note && !opts.rank && !opts.buzz && opts.quote === undefined;
   const mineStock = plain && newsState.mine && newsState.mine.stocks ? newsState.mine.stocks[`${market}:${s.code}`] : null;
   const nextText = mineStock ? ownNextEarn(mineStock.earn) : "";
   const newsLi = (it) => `<li><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="src">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
@@ -801,10 +827,13 @@ function card(market, s, opts = {}) {
   const button = opts.drop
     ? `<button type="button" class="star drop" data-hold-market="${market}" data-code="${esc(s.code)}" aria-label="持ち株から外す">×</button>`
     : `<button type="button" class="star" data-fav-market="${market}" data-code="${esc(s.code)}" aria-pressed="${Boolean(fav)}" aria-label="${fav ? "注目から外す" : "注目に入れる"}">${fav ? "★" : "☆"}</button>`;
+  const link = opts.url || detailUrl(market, s.code);
   return `<div class="card">
-    <a href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener">
+    <a href="${esc(link)}" target="_blank" rel="noopener">
       <div class="top"><span class="nm">${opts.note && isNew(opts.note.since) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span>${against}</div>
-      <div class="meta"><span class="id">${esc(s.code)}${now != null ? `<span class="price">${money(market, now)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>
+      ${opts.quote !== undefined ? `<div class="meta"><span class="id">${opts.quote ? `<span class="price">${esc(opts.quote.text)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>
+      <div class="since">${opts.quote ? `前日比 <b class="${opts.quote.cls}">${esc(opts.quote.change)}</b>` : "次の更新で値が入ります"}</div>`
+        : `<div class="meta"><span class="id">${esc(s.code)}${now != null ? `<span class="price">${money(market, now)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>`}
       ${since}
       ${opts.note ? `<div class="note"><span class="when">${esc(opts.note.date)}</span>${esc(opts.note.title)}</div>${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${nextEarn(opts.note.date) ? `・次の決算 ${nextEarn(opts.note.date)}` : ""}</div>` : ""}` : ""}
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
@@ -813,7 +842,7 @@ function card(market, s, opts = {}) {
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
-    ${opts.buzz ? `<a class="cardbody" href="${esc(detailUrl(market, s.code))}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>
+    ${opts.buzz ? `<a class="cardbody" href="${esc(link)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>
     <ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s ? `<span class="src">${esc(t.s)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${ownNews}
     ${button}
@@ -1032,6 +1061,14 @@ function render() {
     grid.innerHTML = "";
     document.getElementById("more").hidden = true;
     renderNews();
+    return;
+  }
+
+  if (state.market === "idx") {
+    sub.textContent = "主な指標（株価指数・為替・金利・商品）。前日比は前の取引日の終値から";
+    head.innerHTML = `<strong>${INDICATORS.length}指標</strong>チャートは週足`;
+    grid.innerHTML = INDICATORS.map((ind) => ownCard(ind.m, ind.c, { quote: quoteOf(ind), url: `https://finance.yahoo.com/quote/${encodeURIComponent(ind.y)}` }, { name: ind.n })).join("");
+    document.getElementById("more").hidden = true;
     return;
   }
 
