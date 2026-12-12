@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="書き出す HTML のパス")
     out = parser.parse_args().out
 
-    data = json.loads(published.payload())  # 壊れたデータで公開ページを上書きしないよう、読めることを確かめる
+    data = json.loads(published.payload(out))  # 壊れたデータで公開ページを上書きしないよう、読めることを確かめる
     for market in data:
         for old in ("frames", "top"):  # 前の形のページにあった抜けの一覧は、もう使わないので捨てる
             data[market].pop(old, None)

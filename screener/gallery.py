@@ -422,6 +422,7 @@ def main():
                         help="株価を取り直す市場。片方だけのとき、もう片方は公開中のページのデータを使う")
     args = parser.parse_args()
     out = args.out
+    published.LOCAL_PAGE = out  # 公開中のページは、gh-pages から取ってきたファイルから読む（URL は古いことがある）
 
     # 朝は米国市場、夕方は東証が閉じた後に動かすので、動いていない方の市場は取り直さない
     keep = _published(print) if args.markets != "both" else {}
