@@ -143,18 +143,22 @@ def _day_done(day, market):
 def _rank(info, daily, market):
     """売買代金タブ。取引が終わった直近の1日の売買代金（終値 × 出来高）の大きい順に RANK_COUNT 銘柄。指数は入れない。
 
-    返すのは {"date": "2026/11/25", "stocks": [{code, name, sector, turnover（売買代金）, change（前の日からの値動き %）}]}
+    返すのは {"date": "2026/11/25", "stocks": [{code, name, sector, turnover（売買代金）, change（前の日からの値動き %）, new}]}。
+    new は、前の取引日の上位 RANK_COUNT に入っていなかった銘柄（ページが「新」を付ける）
     """
     close, volume = daily["close"], daily["volume"]
     at = -1 if _day_done(close.index[-1], market) else -2
     turnover = (close.iloc[at] * volume.iloc[at]).reindex(info.index).dropna()
     turnover = turnover[[symbol not in INDEX_SYMBOLS for symbol in turnover.index]]
+    before_turnover = (close.iloc[at - 1] * volume.iloc[at - 1]).reindex(info.index).dropna()
+    before_top = set(before_turnover[[s not in INDEX_SYMBOLS for s in before_turnover.index]].nlargest(RANK_COUNT).index)
     stocks = []
     for symbol, value in turnover.nlargest(RANK_COUNT).items():
         row, now, before = info.loc[symbol], close.iloc[at][symbol], close.iloc[at - 1][symbol]
         stocks.append({"code": row["code"], "name": row["name"] or row["code"],
                        "sector": "" if pd.isna(row["sector"]) else row["sector"], "turnover": round(float(value)),
-                       "change": round(float((now / before - 1) * 100), 1) if before and not pd.isna(before) else None})
+                       "change": round(float((now / before - 1) * 100), 1) if before and not pd.isna(before) else None,
+                       "new": bool(before_top) and symbol not in before_top})  # 前の日の値が無いときは付けない
     return {"date": f"{close.index[at]:%Y/%m/%d}", "stocks": stocks}
 
 

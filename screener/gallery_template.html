@@ -838,7 +838,7 @@ function card(market, s, opts = {}) {
   const link = opts.url || detailUrl(market, s.code);
   return `<div class="card">
     <a href="${esc(link)}" target="_blank" rel="noopener">
-      <div class="top"><span class="nm">${opts.note && isNew(opts.note.since) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span>${against}</div>
+      <div class="top"><span class="nm">${(opts.note && isNew(opts.note.since)) || (opts.rank && opts.rank.new) ? `<span class="badge nw">新</span>` : ""}<span class="name" title="${esc(s.name)}">${esc(s.name)}</span></span>${against}</div>
       ${opts.quote !== undefined ? `<div class="meta"><span class="id q">${opts.quote ? `<span class="price">${esc(opts.quote.text)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>
       <div class="since">${opts.quote ? `前日比 <b class="${opts.quote.cls}">${esc(opts.quote.change)}</b>` : "次の更新で値が入ります"}</div>`
         : `<div class="meta"><span class="id">${esc(s.code)}${now != null ? `<span class="price">${money(market, now)}</span>` : ""}${s.sector ? `<span class="sector">${esc(s.sector)}</span>` : ""}</span></div>`}
