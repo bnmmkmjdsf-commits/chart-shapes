@@ -129,6 +129,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border-radius: 999px;
   background: var(--surface);
 }
+#maintabs { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#maintabs button.dragging { opacity: 0.55; outline: 1px dashed var(--accent); cursor: grabbing; }
 .market button {
   appearance: none;
   border: 0;
@@ -320,7 +322,7 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
   </header>
 
   <div class="tabs">
-  <div class="market" role="tablist" aria-label="市場">
+  <div class="market" id="maintabs" role="tablist" aria-label="市場">
     <button type="button" role="tab" id="tab-idx" data-market="idx" aria-selected="false">指標</button>
     <button type="button" role="tab" id="tab-buzz" data-market="buzz" aria-selected="true">話題</button>
     <button type="button" role="tab" id="tab-rank" data-market="rank" aria-selected="false">売買代金</button>
@@ -575,6 +577,11 @@ function startCloud() {
         if (snap.metadata.fromCache) return;  // サーバーから届いた中身だけを出す
         serverWatch = normalizeWatch(snap.exists() ? snap.data() : {});
         clips = Array.isArray((snap.exists() ? snap.data() : {}).clip) ? snap.data().clip : [];
+        const tabs = (snap.exists() ? snap.data() : {}).tabs;
+        if (Array.isArray(tabs)) {
+          applyTabOrder(tabs);
+          try { localStorage.setItem(TAB_KEY, JSON.stringify(tabs)); } catch {}
+        }
         toShared(serverWatch);
         cloudReady = true;
         clearTimeout(readyTimer);
@@ -1216,13 +1223,69 @@ document.getElementById("holdform").addEventListener("submit", (e) => {
   if (addHolds(input.value)) input.value = "";
   render();
 });
-document.querySelector(".market").addEventListener("click", (e) => {
+document.getElementById("maintabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-market]");
-  if (!b) return;
+  if (!b || tabDragged) return;
   state.market = b.dataset.market;
   state.shown = STEP;
   render();
 });
+// タブの並べ替え。タブを横にドラッグすると、指（マウス）の下のタブと入れ替わる。
+// 並びはこの端末（localStorage）と、ログイン中ならクラウド（users の tabs）に残し、どの端末でも同じ並びにする
+const TAB_KEY = "peregraph-tabs";
+const tabBar = document.getElementById("maintabs");
+const DEFAULT_TABS = [...tabBar.querySelectorAll("[data-market]")].map((b) => b.dataset.market);
+const tabOrder = () => [...tabBar.querySelectorAll("[data-market]")].map((b) => b.dataset.market);
+let tabDrag = null, tabDragged = false;
+function applyTabOrder(order) {
+  if (!Array.isArray(order) || tabDrag) return;
+  const list = order.filter((k, i) => DEFAULT_TABS.includes(k) && order.indexOf(k) === i);
+  // 保存した並びに無いタブ（あとから足したタブ）は、元の場所に入れる
+  DEFAULT_TABS.forEach((k, i) => { if (!list.includes(k)) list.splice(Math.min(i, list.length), 0, k); });
+  list.forEach((k) => tabBar.appendChild(tabBar.querySelector(`[data-market="${k}"]`)));
+}
+try { applyTabOrder(JSON.parse(localStorage.getItem(TAB_KEY) || "null")); } catch {}
+function saveTabOrder() {
+  const order = tabOrder();
+  try { localStorage.setItem(TAB_KEY, JSON.stringify(order)); } catch {}
+  if (cloudUser && cloudRef && cloud) {
+    const ref = cloudRef;
+    cloud.S.runTransaction(cloud.db, async (tx) => { await tx.get(ref); tx.set(ref, { tabs: order }, { merge: true }); }).catch(cloudFailed);
+  }
+}
+tabBar.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest("[data-market]");
+  if (!b || e.button > 0) return;
+  tabDrag = { b, x: e.clientX, id: e.pointerId, on: false };
+});
+tabBar.addEventListener("pointermove", (e) => {
+  if (!tabDrag || e.pointerId !== tabDrag.id) return;
+  if (!tabDrag.on) {
+    if (Math.abs(e.clientX - tabDrag.x) < 8) return;  // 少し動かしただけなら、ただの押す
+    tabDrag.on = true;
+    tabBar.setPointerCapture(e.pointerId);
+    tabDrag.b.classList.add("dragging");
+  }
+  const buttons = [...tabBar.querySelectorAll("[data-market]")], at = buttons.indexOf(tabDrag.b);
+  for (const [i, other] of buttons.entries()) {
+    if (other === tabDrag.b) continue;
+    const r = other.getBoundingClientRect(), mid = r.left + r.width / 2;
+    if (i > at && e.clientX > mid) other.after(tabDrag.b);
+    if (i < at && e.clientX < mid) { other.before(tabDrag.b); break; }
+  }
+});
+const endTabDrag = (e) => {
+  if (!tabDrag || e.pointerId !== tabDrag.id) return;
+  const moved = tabDrag.on;
+  tabDrag.b.classList.remove("dragging");
+  tabDrag = null;
+  if (!moved) return;
+  tabDragged = true;  // ドラッグの終わりに来る click では、タブを切り替えない
+  setTimeout(() => { tabDragged = false; }, 0);
+  saveTabOrder();
+};
+tabBar.addEventListener("pointerup", endTabDrag);
+tabBar.addEventListener("pointercancel", endTabDrag);
 document.getElementById("earnmarkets").addEventListener("click", (e) => {
   const b = e.target.closest("[data-earn-market]");
   if (!b) return;
