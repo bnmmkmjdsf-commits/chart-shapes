@@ -458,6 +458,14 @@ def _in_title(title, variants):
 # スポーツと芸能の記事（会社の実業団チームや、お笑いの「ダウ90000」など）は、株の話ではないので外す。見出しにこのどれかがあれば外す
 SPORTS = re.compile(r"ダウ90000|ダウ９００００|芸人|お笑い|コント|漫才|俳優|女優|ドラマ|アイドル|歌手|紅白|マラソン|駅伝|陸上|実業団|選手|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
 
+# X（旧 Twitter）などの SNS の投稿をまとめたページ。アカウント名に銘柄名が入っているだけのことが多いので外す
+SNS_TITLE = re.compile(r"\(@\w+\)|（@\w+）|\bon (X|Twitter|Instagram|Threads)\s*$|^@\w+", re.I)
+SNS_SOURCE = ["Howl.Link", "X.com", "Twitter", "Instagram", "Threads", "TikTok", "Facebook"]
+
+
+def _sns(item):
+    return bool(SNS_TITLE.search(item["t"])) or any(s.lower() in item["s"].lower() for s in SNS_SOURCE)
+
 
 def stock_news(market, code, name, log):
     """1銘柄のニュース。Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
@@ -473,7 +481,7 @@ def stock_news(market, code, name, log):
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
         return None  # 前のものを残す
-    items = [it for it in items if _in_title(it["t"], variants) and not SPORTS.search(it["t"])]
+    items = [it for it in items if _in_title(it["t"], variants) and not SPORTS.search(it["t"]) and not _sns(it)]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
