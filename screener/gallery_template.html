@@ -1228,6 +1228,7 @@ document.getElementById("maintabs").addEventListener("click", (e) => {
   if (!b || tabDragged) return;
   state.market = b.dataset.market;
   state.shown = STEP;
+  found = null;  // 検索で出したカードは、そのタブだけで閉じる（ほかのタブに付いて回らないように）
   render();
 });
 // タブの並べ替え。タブを横にドラッグすると、指（マウス）の下のタブと入れ替わる。
