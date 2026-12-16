@@ -196,24 +196,27 @@ def _charts(frame, bars, symbols):
     始値は終値から、高値は始値と終値の高い方から上へ、安値は低い方から下へ。v は出来高（有効数字4桁）
     """
     close = bars["close"]
-    first = max(0, len(close) - CHART_BARS)
-    before = max(0, first - max(FRAMES[frame]["ma"]))
+    longest = max(FRAMES[frame]["ma"])
     tables = {key: bars[key].to_numpy(dtype=float) for key in ["open", "high", "low", "close", "volume"]}
     charts = {}
     for column, symbol in enumerate(close.columns):
         if symbol not in symbols:
             continue
-        o, h, low, c = (tables[key][first:, column] for key in ["open", "high", "low", "close"])
-        if np.isnan(c).all():
+        # 終値の無い日（休みの日。先物や原油は、土日も動くビットコインと同じ表なので土日が空く）は詰める。
+        # 空けたままだとチャートに隙間ができ、移動平均も途切れる
+        rows = np.flatnonzero(~np.isnan(tables["close"][:, column]))
+        if not len(rows):
             continue
+        shown, earlier = rows[-CHART_BARS:], rows[:-CHART_BARS][-longest:]
+        o, h, low, c = (tables[key][shown, column] for key in ["open", "high", "low", "close"])
         with np.errstate(invalid="ignore", divide="ignore"):
             charts[symbol] = {
                 "c": [_round(v) for v in c],
-                "p": [_round(v) for v in tables["close"][before:first, column]],
+                "p": [_round(v) for v in tables["close"][earlier, column]],
                 "o": _permille(o / c - 1),
                 "h": _permille(h / np.maximum(o, c) - 1),
                 "l": _permille(1 - low / np.minimum(o, c)),
-                "v": [_round(v) for v in tables["volume"][first:, column]],
+                "v": [_round(v) for v in tables["volume"][shown, column]],
             }
     return charts
 
