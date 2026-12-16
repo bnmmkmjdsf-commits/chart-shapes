@@ -115,6 +115,20 @@ def _permille(ratio):
     return [None if not np.isfinite(v) else int(round(v * 1000)) for v in ratio]
 
 
+def _fx_open(bars):
+    """為替（記号が =X で終わるもの）の日足の始値を、前の日の終値にする。
+    Yahoo の為替の日足は始値が終値とほぼ同じ値で来るので、そのままだと毎日が横線の足になり、陽線・陰線の色も合わない。
+    為替は24時間動くので、前の日の終値から始まったとみなす。高値・安値は始値を含むように広げる"""
+    fx = [symbol for symbol in bars["close"].columns if str(symbol).endswith("=X")]
+    if not fx:
+        return
+    prev = bars["close"][fx].shift(1)
+    opened = prev.where(prev.notna(), bars["open"][fx])
+    bars["open"][fx] = opened
+    bars["high"][fx] = bars["high"][fx].where(bars["high"][fx] >= opened, opened)
+    bars["low"][fx] = bars["low"][fx].where(bars["low"][fx] <= opened, opened)
+
+
 def _fill_live_close(bars, price):
     """途中の足（今日）の終値が空なら、今の株価で埋める。
 
@@ -272,6 +286,7 @@ def _build(market, log, site):
     if off_hours:
         try:
             extra_daily = prices.fetch_bars(off_hours, "1d", "2y", "為替など", log)
+            _fx_open(extra_daily)
         except Exception as error:  # 取れなくても、株のほうは作る
             log(f"{market}: 為替などが取れませんでした（{error}）")
     count = _stock_files(info, {"d": daily}, site / STOCK_DIR / market, {"d": extra_daily} if extra_daily else None)
