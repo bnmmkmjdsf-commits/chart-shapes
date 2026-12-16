@@ -823,15 +823,16 @@ function card(market, s, opts = {}) {
       if (change <= -REVERSE && t.index >= REVERSE && t.sector >= REVERSE) against = `<span class="badge cd">逆行安</span>`;
     }
   }
-  // 持ち株・注目のカードには、その銘柄のニュース（新しい順に3本、残りは「あと○本」）と次の決算を出す
+  // 持ち株・注目のカードには、その銘柄のニュース（出どころのちがう3本、残りは「あと○本」）と次の決算を出す
   const plain = opts.own && !opts.note && !opts.rank && !opts.buzz && opts.quote === undefined;
   const mineStock = plain && newsState.mine && newsState.mine.stocks ? newsState.mine.stocks[`${market}:${s.code}`] : null;
   const nextText = mineStock ? ownNextEarn(mineStock.earn) : "";
   const talk = plain ? buzzCountOf(market, s.code) : null;
   const newsLi = (it) => `<li><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="src">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
   const items = (mineStock && mineStock.items) || [];
-  const ownNews = items.length ? `<ul class="buzzt">${items.slice(0, 3).map(newsLi).join("")}</ul>`
-    + (items.length > 3 ? `<details class="more"><summary>あと${items.length - 3}本</summary><ul class="buzzt">${items.slice(3).map(newsLi).join("")}</ul></details>` : "") : "";
+  const { shown, rest } = splitShown(items, [s.name, shortName(s.name), s.code]);
+  const ownNews = items.length ? `<ul class="buzzt">${shown.map(newsLi).join("")}</ul>`
+    + (rest.length ? `<details class="more"><summary>あと${rest.length}本</summary><ul class="buzzt">${rest.map(newsLi).join("")}</ul></details>` : "") : "";
   const button = opts.drop
     ? `<button type="button" class="star drop" data-hold-market="${market}" data-code="${esc(s.code)}" aria-label="持ち株から外す">×</button>`
     : `<button type="button" class="star" data-fav-market="${market}" data-code="${esc(s.code)}" aria-pressed="${Boolean(fav)}" aria-label="${fav ? "注目から外す" : "注目に入れる"}">${fav ? "★" : "☆"}</button>`;
@@ -857,6 +858,34 @@ function card(market, s, opts = {}) {
     ${ownNews}
     ${button}
   </div>`;
+}
+// 記事の一覧を、見える3本と「あと○本」に分ける。見える3本は、出どころも話題もちがう記事を新しい順に選ぶ
+// （同じ出どころや似た話題の記事は「あと○本」に回す。足りないときは残りから新しい順に足す）。names は見出しから外して比べる言葉（銘柄名）
+const SHOWN = 3;
+const titleGrams = (title, names = []) => {
+  let t = String(title || "");
+  for (const n of names) if (n) t = t.split(n).join("");
+  t = t.replace(/[\s　「」『』【】（）()、。・:：!！?？\-－—|｜"“”']/g, "");
+  const g = new Set();
+  for (let i = 0; i < t.length - 1; i++) g.add(t.slice(i, i + 2));
+  return g;
+};
+const sameTopic = (a, b) => {
+  let both = 0;
+  for (const x of a) if (b.has(x)) both++;
+  return a.size > 0 && b.size > 0 && both / (a.size + b.size - both) >= 0.35;
+};
+function splitShown(items, names = []) {
+  const shown = [], srcs = new Set(), grams = [];
+  for (const it of items) {
+    if (shown.length === SHOWN) break;
+    const src = String(it.s || ""), g = titleGrams(it.t, names);
+    if ((src && srcs.has(src)) || grams.some((x) => sameTopic(g, x))) continue;
+    shown.push(it); srcs.add(src); grams.push(g);
+  }
+  for (const it of items) if (shown.length < SHOWN && !shown.includes(it)) shown.push(it);
+  shown.sort((a, b) => items.indexOf(a) - items.indexOf(b));
+  return { shown, rest: items.filter((it) => !shown.includes(it)) };
 }
 // 持ち株・注目のカード。チャートは銘柄ごとのファイルから、いま選んでいる足のものを出す。
 // known は、ファイルが読めなくても分かっている名前と業種（注目は☆を付けたときのものを持っている）
@@ -975,9 +1004,9 @@ function renderNews() {
   if (themes.length) {
     html += "<h2>持ち株のテーマ</h2>";
     html += themes.map((th) => {
-      const items = th.items || [];
-      const list = items.length ? `<ul class="news">${items.slice(0, 3).map((it) => newsItem(it)).join("")}</ul>`
-        + (items.length > 3 ? `<details><summary>あと${items.length - 3}本</summary><ul class="news">${items.slice(3).map((it) => newsItem(it)).join("")}</ul></details>` : "")
+      const items = th.items || [], { shown, rest } = splitShown(items);
+      const list = items.length ? `<ul class="news">${shown.map((it) => newsItem(it)).join("")}</ul>`
+        + (rest.length ? `<details><summary>あと${rest.length}本</summary><ul class="news">${rest.map((it) => newsItem(it)).join("")}</ul></details>` : "")
         : `<p class="empty">今日のニュースはまだありません。</p>`;
       return `<div class="newsbox"><div class="nh"><span class="tn">${esc(th.name)}</span></div>${list}</div>`;
     }).join("");
