@@ -1,4 +1,4 @@
-"""決算の良かった銘柄（業績タブ）と、持ち株・注目の銘柄を、日米それぞれ週足のチャートで並べた HTML ページを作る。
+"""決算の良かった銘柄（業績タブ）と、持ち株・注目の銘柄を、日米それぞれ日足のチャートで並べた HTML ページを作る。
 
 Yahoo Finance と JPX からデータを取って作る。GitHub Actions で平日に動かし、GitHub Pages で公開している。
 
@@ -17,12 +17,12 @@ import pandas as pd
 
 from . import cross, earnings, jpx, page, prices, published
 
-# チャートに描く足の本数
-CHART_BARS = 52
+# チャートに描く足の本数（日足で約半年）
+CHART_BARS = 120
 # 銘柄ごとのファイルに入れる足と、描く移動平均の本数（短期・中期・長期）。
-# カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は週足で見る。
-# 日足などほかの足は、銘柄を押した先の株探で見る。日足は、週足を作るのと、決算の発表からの値動き・今の株価・売買代金に使う
-FRAMES = {"w": {"label": "週足", "ma": (13, 26, 52)}}
+# カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は日足で見る。
+# 週足などほかの足は、銘柄を押した先の株探で見る。日足は、決算の発表からの値動き・今の株価・売買代金にも使う
+FRAMES = {"d": {"label": "日足", "ma": (5, 25, 75)}}
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "site" / "index.html"
 # 米国株の業種は Yahoo のセクター（11分類）を日本語にして出す。日本株は JPX の33業種をそのまま使う
 US_SECTORS = {
@@ -162,22 +162,15 @@ def _rank(info, daily, market):
     return {"date": f"{close.index[at]:%Y/%m/%d}", "stocks": stocks}
 
 
-def _week_done(monday, market):
-    """その週（monday はその週の月曜）の取引が終わったか（金曜の大引けを過ぎたか）。祝日は見ない"""
-    tz, hour, minute = MARKET_CLOSE[market]
-    end = pd.Timestamp(monday.date()).tz_localize(tz) + pd.Timedelta(days=4, hours=hour, minutes=minute)
-    return pd.Timestamp.now(tz) >= end
+def _crosses(info, daily, market):
+    """全銘柄の、日足でのいちばん新しい抜け {コード: {"d": [向き（上抜けが1）, 何本前か]}}。持ち株と注目のカードの札に使う。
 
-
-def _crosses(info, weekly, market):
-    """全銘柄の、週足でのいちばん新しい抜け {コード: {"w": [向き（上抜けが1）, 何本前か]}}。持ち株と注目のカードの札に使う。
-
-    途中の週は終値がまだ動くので、取引が終わった直近の週までで見る
+    取引中の日は終値がまだ動くので、取引が終わった直近の日までで見る
     """
-    close = weekly["close"]
-    done = len(close) if _week_done(close.index[-1], market) else len(close) - 1
-    short, mid, _ = cross.moving_averages(close, FRAMES["w"]["ma"])
-    return {info.at[symbol, "code"]: {"w": list(last)}
+    close = daily["close"]
+    done = len(close) if _day_done(close.index[-1], market) else len(close) - 1
+    short, mid, _ = cross.moving_averages(close, FRAMES["d"]["ma"])
+    return {info.at[symbol, "code"]: {"d": list(last)}
             for symbol, last in cross.last_cross(short, mid, done).items() if symbol in info.index}
 
 
@@ -273,23 +266,21 @@ def _build(market, log, site):
     off_hours = [symbol for symbol in indexes if "=" in symbol or symbol.endswith("-USD")]
     wide += [symbol for symbol in indexes if symbol not in off_hours]
     log(f"{market}: 株価を取るのは {len(wide):,} 銘柄。日足を取得中...")
-    daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # 週足（52週線とチャートの52本）を作れるよう2年取る
+    daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # ☆を付けてからの値動きにも使うので2年取る
     _fill_live_close(daily, info["price"])
-    weekly = prices.to_weekly(daily)  # 週足は日足から作る（別に取らない）
-    extra_daily = extra_weekly = None
+    extra_daily = None
     if off_hours:
         try:
             extra_daily = prices.fetch_bars(off_hours, "1d", "2y", "為替など", log)
-            extra_weekly = prices.to_weekly(extra_daily)
         except Exception as error:  # 取れなくても、株のほうは作る
             log(f"{market}: 為替などが取れませんでした（{error}）")
-    count = _stock_files(info, {"w": weekly}, site / STOCK_DIR / market, {"w": extra_weekly} if extra_weekly else None)
+    count = _stock_files(info, {"d": daily}, site / STOCK_DIR / market, {"d": extra_daily} if extra_daily else None)
     log(f"{market}: 銘柄ごとのチャートのファイルを {count:,} 個書き出しました")
     _write_trend(info, daily, site / STOCK_DIR / market, market, log)
     # cross は持ち株と注目のカードの札、prices は今の株価（☆を付けてからの値動きと、持ち株に足すコードの確かめに使う）
     # built は株価を取り直した時刻。ページは銘柄ごとのファイルをこの値つきで読み、前に読んだ古いファイルを使い回さない
     extra_quotes = _quotes(market, extra_daily) if extra_daily else {}
-    result = {"cross": {**_crosses(info, weekly, market), **(_crosses(info, extra_weekly, market) if extra_weekly else {})},
+    result = {"cross": {**_crosses(info, daily, market), **(_crosses(info, extra_daily, market) if extra_daily else {})},
               "prices": {**_prices(info, daily), **{code: round(q[0], 4) for code, q in extra_quotes.items()}},
               "quotes": {**_quotes(market, daily), **extra_quotes},
               "built": pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M")}

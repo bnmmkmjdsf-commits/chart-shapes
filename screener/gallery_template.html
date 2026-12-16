@@ -381,10 +381,10 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 const DATA = __DATA__;
 const STEP = 20;
 // market は開いているタブ（buzz が話題、rank が売買代金、earn が業績、fav が注目、hold が持ち株、news がニュース）。開いたときは、いちばん左の話題
-// frame はカードのチャートの足。週足に決めている（日足などほかの足は、銘柄を押した先の株探で見る）
+// frame はカードのチャートの足。日足に決めている（週足などほかの足は、銘柄を押した先の株探で見る）
 // shape は業績タブで出す方（good が好決算、improve が改善）
 // earnMarket は業績タブで出す市場
-const state = { market: "buzz", frame: "w", shape: "good", earnMarket: "jp", shown: STEP };
+const state = { market: "buzz", frame: "d", shape: "good", earnMarket: "jp", shown: STEP };
 // 新しい版に読み直したときは、見ていたタブ（とスクロールの位置）に戻す
 const RESUME_KEY = "peregraph-resume";
 let resumeY = 0;
@@ -400,9 +400,9 @@ try {
 } catch {}
 // 読み直したときに付けた「?v=版」は、アドレス欄から消しておく（ブックマークなどに残さない）
 if (/[?&]v=/.test(location.search)) history.replaceState(null, "", location.pathname + location.hash);
-// チャートの足（週足だけ）。ma はチャートに描く移動平均（短期・中期・長期）で、ページを作る側（gallery.py の FRAMES）と同じ本数
+// チャートの足（日足だけ）。ma はチャートに描く移動平均（短期・中期・長期）で、ページを作る側（gallery.py の FRAMES）と同じ本数
 const FRAMES = {
-  w: { name: "週足", ma: ["13週線", "26週線", "52週線"], sizes: [13, 26, 52], ago: "週前" },
+  d: { name: "日足", ma: ["5日線", "25日線", "75日線"], sizes: [5, 25, 75], ago: "日前" },
 };
 
 // 外から来た URL は http(s) のものだけ使う
@@ -467,9 +467,9 @@ const priceOf = (market, code) => (DATA[market].prices || {})[code] ?? null;
 // 日本株は株探の決算速報、米国株は Yahoo Finance の1株利益の予想と実績から拾っている
 const SHAPES = { good: "好決算", improve: "改善" };
 const earnList = (market, shape) => ((DATA[market].earn || {})[shape === "improve" ? "improve" : "stocks"]) || [];
-// 抜けの札。週足で短期線が中期線を抜けたばかり（FRESH 本前まで。取引が終わった直近の週か、その前の週）なら出す。
+// 抜けの札。日足で短期線が中期線を抜けたばかり（FRESH 本前まで。取引が終わった直近の日か、その前の日）なら出す。
 // DATA[市場].cross は、全銘柄のいちばん新しい抜け {コード: {足の種類: [向き（上抜けが1）, 何本前か]}}
-const FRESH = { w: 1 };
+const FRESH = { d: 1 };
 function freshCrosses(market, code) {
   const found = (DATA[market].cross || {})[code] || {};
   return Object.keys(FRESH).filter((f) => found[f] && found[f][1] <= FRESH[f])
@@ -1091,7 +1091,7 @@ function render() {
 
   if (state.market === "idx") {
     sub.textContent = "主な指標（株価指数・為替・金利・商品）。前日比は前の取引日の終値から";
-    head.innerHTML = `<strong>${INDICATORS.length}指標</strong>チャートは週足`;
+    head.innerHTML = `<strong>${INDICATORS.length}指標</strong>チャートは日足`;
     grid.innerHTML = INDICATORS.map((ind) => ownCard(ind.m, ind.c, { quote: quoteOf(ind), url: ind.k || `https://finance.yahoo.com/quote/${encodeURIComponent(ind.y)}` }, { name: ind.n })).join("");
     document.getElementById("more").hidden = true;
     return;
