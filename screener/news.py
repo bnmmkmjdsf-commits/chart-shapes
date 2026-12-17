@@ -92,6 +92,18 @@ def _date(text):
     return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# 前に出た記事の写真を集め直したページ（「… フォトギャラリー | TBS CROSS DIG」など）。
+# Google ニュースでは集め直した日の記事になり、何日も前の話が「8時間前」に見えるので外す
+PHOTO_PAGE = re.compile(r"フォトギャラリー|写真特集")
+
+
+def _drop_site(title):
+    """見出しの後ろに付いたサイト名（「… | TBS CROSS DIG with Bloomberg」など）を外す。
+    残すと、サイト名に入った「TBS」で TBS の記事として数えてしまう"""
+    m = re.search(r"\s*[|｜]\s*([^|｜]{1,40})$", title)
+    return title[: m.start()].strip() if m and m.start() >= 10 else title
+
+
 def parse_rss(text, source):
     """RSS の記事を [{t: 見出し, u: URL, s: 出どころ, d: 日時}] に。
     Google ニュースは見出しの後ろに「 - 新聞社」が付き、記事ごとの出どころ（source）もあるので、それを使う"""
@@ -108,6 +120,9 @@ def parse_rss(text, source):
             m = re.search(r"[（(]([^（）()]+)[）)]\s*$", title)
             if m:
                 src, title = m.group(1), title[: m.start()].strip()
+        if PHOTO_PAGE.search(title):  # 前の記事の写真を集めたページ。日付は新しいが中身は古い記事
+            continue
+        title = _drop_site(title)
         items.append({"t": title, "u": url, "s": src, "d": _date(item.findtext("pubDate") or "")})
     return items
 
