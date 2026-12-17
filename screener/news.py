@@ -321,7 +321,7 @@ def buzz(pool, log):
         if count >= BUZZ_MIN:
             found.sort(key=lambda it: it["d"] or "", reverse=True)
             stocks.append({"market": market, "code": code, "name": name, "count": count, "usual": round(usual, 1),
-                           "titles": [{"t": it["t"], "u": it["u"], "s": it["s"]}
+                           "titles": [{"t": it["t"], "u": it["u"], "s": it["s"], "d": it.get("d")}
                                       for it in _distinct_titles(found, variants_of[key], 3)]})
     # いつもより何倍か（いつもが0回のときは1回とみなす）で並べ、同じなら回数の多い順
     stocks.sort(key=lambda x: (-(x["count"] / max(1, x["usual"])), -x["count"]))
