@@ -853,7 +853,7 @@ function card(market, s, opts = {}) {
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
     ${opts.buzz ? `<a class="cardbody" href="${esc(link)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>
-    <ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s || t.d ? `<span class="src">${esc(t.s || "")}${t.s && t.d ? "・" : ""}${dateText(t.d)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+    <ul class="buzzt">${opts.buzz.titles.map((t) => `<li><a href="${esc(safeUrl(t.u))}" target="_blank" rel="noopener">${esc(t.t)}</a>${t.s || t.d ? `<span class="src">${esc(t.s || "")}${t.s && t.d ? "・" : ""}${agoText(t.d)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${opts.note ? noteNews(opts.note) : ""}
     ${ownNews}
     ${button}
@@ -928,14 +928,6 @@ const agoText = (iso) => {
   if (min < 24 * 60) return `${Math.floor(min / 60)}時間前`;
   const d = new Date(iso);
   return `${d.getMonth() + 1}/${d.getDate()}`;
-};
-// 記事の日付。24時間以内なら時刻も（「12/17 14:30」、それより前は「12/15」）
-const dateText = (iso) => {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (isNaN(d)) return "";
-  const day = `${d.getMonth() + 1}/${d.getDate()}`;
-  return Date.now() - d.getTime() < 24 * 3600 * 1000 ? `${day} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}` : day;
 };
 function loadNews() {
   const now = Date.now();
