@@ -541,9 +541,29 @@ class Firestore:
     def __init__(self, info):
         from google.auth.transport.requests import AuthorizedSession
         from google.oauth2 import service_account
-        cred = service_account.Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/datastore"])
+        cred = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/datastore", "https://www.googleapis.com/auth/firebase.messaging"])
         self.session = AuthorizedSession(cred)
         self.base = f"https://firestore.googleapis.com/v1/projects/{info['project_id']}/databases/(default)/documents"
+        self.fcm = f"https://fcm.googleapis.com/v1/projects/{info['project_id']}/messages:send"
+
+    def send(self, token, title, body):
+        """1つの端末に通知を送る。宛先がもう無い（アプリを消した・通知を止めた）ときは False"""
+        message = {"token": token, "webpush": {
+            "notification": {"title": title, "body": body, "icon": f"{PAGE_URL}icon-180.png"},
+            "fcm_options": {"link": PAGE_URL}}}
+        res = self.session.post(self.fcm, json={"message": message}, timeout=30)
+        if res.status_code in (400, 404) and ("UNREGISTERED" in res.text or "registration token" in res.text):
+            return False
+        res.raise_for_status()
+        return True
+
+    def write_push(self, uid, tokens):
+        """users/{id} の push（通知の宛先）だけを書き換える（持ち株などほかの欄はそのまま）"""
+        body = {"fields": {"push": {"arrayValue": {"values": [{"stringValue": t} for t in tokens]}}}}
+        res = self.session.patch(f"{self.base}/users/{urllib.parse.quote(uid)}", params={"updateMask.fieldPaths": "push"},
+                                 json=body, timeout=30)
+        res.raise_for_status()
 
     def users(self):
         """users の全部の文書を {id: 中身} で。中身は {hold: {jp: [コード]}, fav: {jp: [{code, ...}]}}"""
@@ -575,6 +595,77 @@ class Firestore:
         body = {"fields": {"data": {"stringValue": json.dumps(data, ensure_ascii=False, separators=(",", ":"))}}}
         res = self.session.patch(f"{self.base}/news/{urllib.parse.quote(uid)}", json=body, timeout=30)
         res.raise_for_status()
+
+
+PUSH_DAYS = 2        # 通知するのは、この日数より新しい記事だけ（前から出ていた記事を、見つけ直しただけで知らせない）
+PUSH_MAX = 6         # 1人に1回の更新で送る通知の数（多いときは、残りを1つにまとめる）
+
+
+def new_items(before, items, names):
+    """前の回に無かった記事。URL が新しくても、前の記事と同じ話題（見出しが似ている）なら外す"""
+    old_urls = {it.get("u") for it in before}
+    old_grams = []
+    for it in before:
+        t = it.get("t", "")
+        for n in names:
+            t = t.replace(n, "")
+        old_grams.append(_bigrams(t))
+    since = (datetime.now(timezone.utc) - timedelta(days=PUSH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = []
+    for it in items:
+        if it.get("u") in old_urls or not it.get("d") or it["d"] < since:
+            continue
+        t = it["t"]
+        for n in names:
+            t = t.replace(n, "")
+        if any(_similar(_bigrams(t), g) for g in old_grams):
+            continue
+        out.append(it)
+    return out
+
+
+def push_news(store, uid, doc, prev, stocks, log):
+    """持ち株・注目の銘柄に、前の回から新しく出た記事・適時開示があれば、その人の端末に通知する。
+    銘柄ごとに1つの通知（開示を先に、いちばん新しい見出しを本文に）。初めて集めた銘柄は、前と比べられないので知らせない"""
+    tokens = [t for t in (doc.get("push") or []) if isinstance(t, str) and t]
+    if not tokens:
+        return
+    notes = []
+    for key, now in stocks.items():
+        before = (prev.get("stocks") or {}).get(key)
+        if before is None:
+            continue
+        market, code = key.split(":", 1)
+        fresh = new_items(before.get("items") or [], now.get("items") or [], [now.get("name") or "", code])
+        if not fresh:
+            continue
+        fresh = sorted(fresh, key=lambda it: it.get("d") or "", reverse=True)
+        fresh.sort(key=lambda it: it.get("k") != "開示")  # 開示を先に（その中では新しい順）
+        top = fresh[0]
+        label = "持ち株" if now.get("kind") == "hold" else "注目"
+        title = f"{now.get('name') or code}（{code}）・{label}"
+        body = ("【開示】" if top.get("k") == "開示" else "") + top["t"] + (f"（ほか{len(fresh) - 1}本）" if len(fresh) > 1 else "")
+        notes.append((title, body))
+    if not notes:
+        return
+    if len(notes) > PUSH_MAX:
+        rest = notes[PUSH_MAX - 1:]
+        notes = notes[:PUSH_MAX - 1] + [(f"ほか{len(rest)}銘柄に新しい記事", "、".join(t.split("（")[0] for t, _ in rest))]
+    alive = list(tokens)
+    for title, body in notes:
+        for token in list(alive):
+            try:
+                if not store.send(token, title, body):
+                    alive.remove(token)
+            except Exception as e:
+                log(f"  通知が送れませんでした（{e}）")
+                return
+    log(f"  通知 {len(notes)} 件を {len(alive)} 台に送りました")
+    if len(alive) != len(tokens):
+        try:
+            store.write_push(uid, alive)
+        except Exception as e:
+            log(f"  使われなくなった通知の宛先を消せませんでした（{e}）")
 
 
 def _plain(value):
@@ -676,6 +767,10 @@ def main():
                 time.sleep(WAIT)
             themes.append({"name": label, "items": theme_cache[label]})
         store.write_news(uid, {"updated": now, "stocks": stocks, "themes": themes})
+        try:
+            push_news(store, uid, doc, prev, stocks, log)
+        except Exception as e:  # 通知が送れなくても、ニュースは書けている
+            log(f"  通知でつまずきました（{e}）")
     log("持ち株・注目のニュースを書きました")
 
 

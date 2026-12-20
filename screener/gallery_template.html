@@ -6,6 +6,11 @@
 <!-- 個人用のページなので検索エンジンには載せない -->
 <meta name="robots" content="noindex">
 <title>PEREGRAPH</title>
+<!-- ホーム画面に追加したときの名前・アイコン（iPhone で通知を受け取るには、ホーム画面に追加して開く） -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PEREGRAPH">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- ☆と持ち株のクラウド（Firebase）の部品を早めに読み始める（開いた直後の「読み込み中」を短くする） -->
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
@@ -352,6 +357,10 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
       </div>
       <p id="holdnotice" aria-live="polite"></p>
     </form>
+    <div class="transfer" id="pushbox" hidden>
+      <button type="button" id="pushbtn"></button>
+      <p id="pushnote" aria-live="polite"></p>
+    </div>
     <p class="listhead" id="holdhead"></p>
   </div>
 
@@ -556,7 +565,7 @@ async function loadFirebase() {
   const [app, auth, store] = await Promise.all([
     import(`${base}/firebase-app.js`), import(`${base}/firebase-auth.js`), import(`${base}/firebase-firestore.js`)]);
   const fb = app.initializeApp(FIREBASE_CONFIG);
-  cloud = { auth: auth.getAuth(fb), db: store.getFirestore(fb), A: auth, S: store };
+  cloud = { app: fb, auth: auth.getAuth(fb), db: store.getFirestore(fb), A: auth, S: store };
   return cloud;
 }
 function startCloud() {
@@ -1095,6 +1104,7 @@ function render() {
   document.getElementById("connect").hidden = !canLogin() || !authKnown || Boolean(cloudUser);
   document.getElementById("disconnect").hidden = !cloudUser;
   document.getElementById("holdform").hidden = !cloudUser || loading;
+  renderPush(loading);
   document.getElementById("notice").textContent = notice;
   const lines = FRAMES[state.frame].ma;
   document.getElementById("legend").innerHTML =
@@ -1218,6 +1228,75 @@ document.querySelector("main").addEventListener("click", (e) => {
   const clip = e.target.closest(".clip");
   if (clip) toggleClip(clip.dataset.clip);
 });
+// スマホへの通知。持ち株・注目の銘柄に新しい記事や適時開示が出たら、ロック画面に通知する（送るのは screener/news.py）。
+// 端末ごとに「通知を受け取る」を押すと、その端末の宛先（Firebase Cloud Messaging のトークン）を users/{id} の push に足す。
+// iPhone は、Safari で開いたページには通知できないので、「ホーム画面に追加」してそこから開いたときだけ使える
+const PUSH_KEY = "peregraph-push";
+let pushNote = "", pushBusy = false;
+const pushToken = () => { try { return localStorage.getItem(PUSH_KEY) || ""; } catch { return ""; } };
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function renderPush(loading) {
+  const box = document.getElementById("pushbox");
+  box.hidden = !cloudUser || loading;
+  if (box.hidden) return;
+  const on = Boolean(pushToken()) && pushSupported() && Notification.permission === "granted";
+  const btn = document.getElementById("pushbtn");
+  btn.textContent = pushBusy ? "設定中…" : on ? "通知を止める（この端末）" : "この端末に通知を受け取る";
+  btn.disabled = pushBusy;
+  document.getElementById("pushnote").textContent = pushNote || (on
+    ? "通知はオンです。持ち株・注目の銘柄に新しい記事や適時開示が出たら、1時間ごとの更新のときに知らせます。"
+    : !pushSupported() && isIos() && !isStandalone()
+      ? "iPhone で通知を受け取るには、Safari の共有ボタン →「ホーム画面に追加」で追加し、ホーム画面のアイコンから開いて、ここを押してください。"
+      : "持ち株・注目の銘柄に新しい記事や適時開示が出たら、ロック画面に通知します。");
+}
+async function pushRegistration() {
+  const url = `sw.js?c=${encodeURIComponent(JSON.stringify(FIREBASE_CONFIG))}`;
+  await navigator.serviceWorker.register(url, { scope: "./" });
+  return navigator.serviceWorker.ready;
+}
+async function togglePush() {
+  if (pushBusy || !cloudUser) return;
+  if (!pushSupported()) {
+    pushNote = isIos() && !isStandalone()
+      ? "iPhone で通知を受け取るには、Safari の共有ボタン →「ホーム画面に追加」で追加し、ホーム画面のアイコンから開いて、ここを押してください。"
+      : "このブラウザは通知に対応していません。";
+    render(); return;
+  }
+  pushBusy = true; pushNote = ""; render();
+  try {
+    const c = await loadFirebase();
+    const m = await import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-messaging.js`);
+    const messaging = m.getMessaging(c.app);
+    const ref = c.S.doc(c.db, "users", cloudUser.uid);
+    const old = pushToken();
+    if (old && Notification.permission === "granted") {
+      // 止める: この端末の宛先を消す
+      try { await m.deleteToken(messaging); } catch {}
+      await c.S.setDoc(ref, { push: c.S.arrayRemove(old) }, { merge: true });
+      try { localStorage.removeItem(PUSH_KEY); } catch {}
+      pushNote = "この端末への通知を止めました。";
+    } else {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        pushNote = "通知が許可されませんでした。スマホの設定 → 通知 → PEREGRAPH で許可してから、もう一度押してください。";
+      } else {
+        const token = await m.getToken(messaging, { serviceWorkerRegistration: await pushRegistration() });
+        if (!token) throw new Error("no-token");
+        await c.S.setDoc(ref, { push: c.S.arrayUnion(token) }, { merge: true });
+        if (old && old !== token) await c.S.setDoc(ref, { push: c.S.arrayRemove(old) }, { merge: true });
+        try { localStorage.setItem(PUSH_KEY, token); } catch {}
+        pushNote = "通知をオンにしました。新しい記事や適時開示が出たら、1時間ごとの更新のときに知らせます。";
+      }
+    }
+  } catch (error) {
+    pushNote = `通知の設定ができませんでした（${(error && (error.code || error.message)) || "unknown"}）。通信を確かめて、もう一度押してください。`;
+  }
+  pushBusy = false;
+  render();
+}
+document.getElementById("pushbtn").addEventListener("click", togglePush);
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("searchbox").addEventListener("input", showSearch);
 // 候補はキーボードでも選べる: ↓↑で動かし、Enter で決める（どれも選んでいなければ一番上）、Esc で閉じる。
