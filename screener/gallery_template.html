@@ -423,10 +423,10 @@ const money = (market, v) => market === "jp"
   : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1) + "%";
 // 指標タブに並べる指数と指標（コードは gallery.py の INDEXES）。k は株探のページ（カードを押すと開く）。
-// 株探に無いもの（先物・金利・VIX・商品・ビットコイン）は y の Yahoo Finance のページを開く。
+// 株探に無いもの（金利・VIX・商品・ビットコイン）は y の Yahoo Finance のページを開く。日経平均先物（CME）は日経平均予想の CME のチャートを開く。
 // f は値の出し方（num: 数だけ、yen: 円、usd: ドル、rate: 利回り%。rate の前日比は差で出す）
 const INDICATORS = [
-  { m: "jp", c: "N225", y: "^N225", k: "https://kabutan.jp/stock/?code=0000", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", f: "num", n: "日経平均先物（CME）" },
+  { m: "jp", c: "N225", y: "^N225", k: "https://kabutan.jp/stock/?code=0000", f: "num", n: "日経平均" }, { m: "us", c: "NKFUT", y: "NKD=F", k: "https://nikkeiyosoku.com/cmechart/", f: "num", n: "日経平均先物（CME）" },
   { m: "us", c: "SPX", y: "^GSPC", k: "https://us.kabutan.jp/indexes/%5ESPX/", f: "num", n: "S&P500" },
   { m: "us", c: "NDX", y: "^NDX", k: "https://us.kabutan.jp/indexes/^NDX", f: "num", n: "ナスダック100" },
   { m: "jp", c: "USDJPY", y: "JPY=X", k: "https://kabutan.jp/stock/?code=0950", f: "yen", n: "ドル円" }, { m: "jp", c: "EURJPY", y: "EURJPY=X", k: "https://kabutan.jp/stock/?code=0951", f: "yen", n: "ユーロ円" },
