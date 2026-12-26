@@ -89,13 +89,6 @@ INDEXES = {
 INDEX_SYMBOLS = {symbol for table in INDEXES.values() for symbol, _, _ in table.values()}
 
 
-def _symbol(market, code):
-    """表に出すコードから、Yahoo の記号を引く（日本株は 7203 → 7203.T、指数は N225 → ^N225）"""
-    if code in INDEXES[market]:
-        return INDEXES[market][code][0]
-    return f"{code}.T" if market == "jp" else code
-
-
 def _with_indexes(market, info):
     """銘柄の情報の表に、その市場の指数を足す。株価は日足から入れるので、ここでは空"""
     rows = {symbol: {"code": code, "name": name, "sector": sector, "market_cap": np.nan, "price": np.nan}
