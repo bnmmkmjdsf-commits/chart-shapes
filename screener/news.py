@@ -572,11 +572,22 @@ def stock_news(market, code, name, log):
     return _distinct_titles(_recent(items, STOCK_DAYS, 100), variants, STOCK_COUNT)  # 同じ話題の記事は新しい1本だけ
 
 
+def _about_next(days):
+    """決算短信の日（"2026-11-12" など）から、次の決算の見当の日。前の年の同じ時期の日にちを使う（決算の日は毎年ほぼ同じ）。
+    前の年のぶんが無ければ None。土日に当たるときは前の金曜にする"""
+    days = sorted({datetime.strptime(d, "%Y-%m-%d") for d in days})
+    for d in days:
+        year_later = d.replace(year=d.year + 1, day=min(d.day, 28) if d.month == 2 else d.day)
+        if timedelta(days=45) < year_later - days[-1] < timedelta(days=130):
+            return (year_later - timedelta(days=max(0, year_later.weekday() - 4))).strftime("%Y-%m-%d")
+    return None
+
+
 def next_earnings(market, code, prev, log):
-    """次の決算の手がかり。{"next": 予定日} か {"last": 前回の決算短信の日}、と {"checked": 調べた日}。
+    """次の決算の手がかり。{"next": 予定日} か {"last": 前回の決算短信の日, "about": 次の見当の日（分からなければ None）}、と {"checked": 調べた日}。
     1日1回だけ調べる（同じ日は前のものを使う）。予定日は Yahoo Finance、無ければ日本株は適時開示の決算短信の日"""
     today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
-    if prev and prev.get("checked") == today:
+    if prev and prev.get("checked") == today and ("last" not in prev or "about" in prev):
         return prev
     out = {}
     try:
@@ -591,9 +602,9 @@ def next_earnings(market, code, prev, log):
         try:
             res = _get(f"https://webapi.yanoshin.jp/webapi/tdnet/list/{urllib.parse.quote(code)}.json?limit=100")
             days = [(row.get("Tdnet") or {}).get("pubdate", "")[:10] for row in res.json().get("items", [])
-                    if "決算短信" in ((row.get("Tdnet") or {}).get("title") or "")]
+                    if "決算短信" in ((row.get("Tdnet") or {}).get("title") or "") and "訂正" not in row["Tdnet"]["title"]]
             if days:
-                out = {"last": max(days)}
+                out = {"last": max(days), "about": _about_next(days)}
         except Exception as e:
             log(f"  {code}: 決算短信の日が読めませんでした（{e}）")
     if not out:
@@ -839,7 +850,8 @@ def main():
         except Exception as e:  # 通知が送れなくても、ニュースは書けている
             log(f"  通知でつまずきました（{type(e).__name__}）")
     log(f"持ち株・注目のニュースを書きました（{len(cache)} 銘柄・記事 {sum(len(c['items']) for c in cache.values())} 本、"
-        f"記事の無い銘柄 {sum(not c['items'] for c in cache.values())}、テーマ {len(theme_cache)} 個）")
+        f"記事の無い銘柄 {sum(not c['items'] for c in cache.values())}、"
+        f"決算の日が分かる銘柄 {sum(bool((c.get('earn') or {}).get('next')) for c in cache.values())}・見当 {sum(bool((c.get('earn') or {}).get('about')) for c in cache.values())}、テーマ {len(theme_cache)} 個）")
 
 
 if __name__ == "__main__":

@@ -464,10 +464,11 @@ const detailUrl = (market, code) => market === "jp"
 const NEW_DAYS = 3;
 // 次の決算の時期の見当。決算はだいたい3か月ごとなので、発表日（"11/04"）の3か月後の月（"2月ごろ"）
 const nextEarn = (date) => { const m = Number(String(date || "").split("/")[0]); return m >= 1 && m <= 12 ? `${(m + 2) % 12 + 1}月ごろ` : ""; };
-// 持ち株・注目の次の決算。earn は news.py が付ける {next: 予定日} か {last: 前回の決算短信の日}（"2026-11-04"）
+// 持ち株・注目の次の決算。earn は news.py が付ける {next: 予定日} か {last: 前回の決算短信の日, about: 次の見当の日}（"2026-11-04"）
 const ownNextEarn = (earn) => {
   if (!earn) return "";
   if (earn.next) { const [, m, d] = earn.next.split("-").map(Number); return `${m}/${d}`; }
+  if (earn.about) { const [, m, d] = earn.about.split("-").map(Number); return `${m}/${d}ごろ`; }  // 前の年の同じ時期の日にち
   if (earn.last) { const [, m, d] = earn.last.split("-").map(Number); return nextEarn(`${m}/${d}`); }
   return "";
 };
