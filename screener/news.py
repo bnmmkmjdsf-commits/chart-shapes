@@ -488,17 +488,25 @@ def other_names(market, code, name, variants):
     return sorted(out, key=len, reverse=True)  # 長い名前から先に消す
 
 
+@lru_cache(maxsize=50000)
+def _plain_width(text):
+    """全角の英数字や半角カナを、ふつうの幅にそろえる"""
+    return unicodedata.normalize("NFKC", text)
+
+
 def _in_title(title, variants, others=()):
     """見出しに呼び名のどれかがあるか。others（名前の似た別の会社）のところは、無いものとして見る。
 
     英字の呼び名は大文字・小文字を区別せず、単語として探す（AMD が AMDA に当たらないように）。
     カタカナで始まる呼び名は、すぐ前もカタカナなら別の名前とみなす（クリエイトが「サウンドクリエイト」に当たらないように）
     """
-    title = unicodedata.normalize("NFKC", title)
+    title = _plain_width(title)
     for w in others:
-        title = title.replace(unicodedata.normalize("NFKC", w), " ")
-    for v in variants:
-        v = unicodedata.normalize("NFKC", v)
+        title = title.replace(_plain_width(w), " ")
+    lower = title.lower()
+    for v in map(_plain_width, variants):
+        if v.lower() not in lower:  # 全銘柄 × 全部の見出しで呼ばれるので、まず軽く見る
+            continue
         if re.fullmatch(r"[A-Za-z0-9 .&\-]+", v):
             if re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", title, re.I):
                 return True
@@ -513,7 +521,7 @@ SPORTS = re.compile(r"ダウ90000|ダウ９００００|芸人|お笑い|コン�
 # X（旧 Twitter）などの SNS の投稿をまとめたページ。アカウント名に銘柄名が入っているだけのことが多いので外す。
 # 「$三井金属 (5706.JP)$」のように銘柄を $ で書くのは、moomoo などの掲示板の投稿
 SNS_TITLE = re.compile(r"\$[^$()（）]+[(（][0-9A-Za-z.]+\.[A-Z]{2}[)）]|\(@\w+\)|（@\w+）|\bon (X|Twitter|Instagram|Threads)\s*$|^@\w+", re.I)
-SNS_SOURCE = ["Howl.Link", "X.com", "Twitter", "Instagram", "Threads", "TikTok", "Facebook"]
+SNS_SOURCE = ["Howl.Link", "X.com", "Twitter", "Instagram", "Threads", "TikTok", "Facebook", "Weverse"]
 
 
 def _sns(item):
@@ -702,14 +710,14 @@ def push_news(store, uid, doc, prev, stocks, log):
                 if not store.send(token, title, body):
                     alive.remove(token)
             except Exception as e:
-                log(f"  通知が送れませんでした（{e}）")
+                log(f"  通知が送れませんでした（{type(e).__name__}）")
                 return
     log(f"  通知 {len(notes)} 件を {len(alive)} 台に送りました")
     if len(alive) != len(tokens):
         try:
             store.write_push(uid, alive)
         except Exception as e:
-            log(f"  使われなくなった通知の宛先を消せませんでした（{e}）")
+            log(f"  使われなくなった通知の宛先を消せませんでした（{type(e).__name__}）")
 
 
 def _plain(value):
@@ -778,6 +786,9 @@ def main():
     log(f"持ち株・注目のニュースを集めています（{len(users)} 人）...")
     cache = {}  # 同じ銘柄は1回だけ読む
     theme_cache = {}
+    # この記録（GitHub Actions のログ）は誰でも読めるので、持ち株・注目の銘柄やテーマの名前は出さない。
+    # 「7011: ニュースが読めませんでした（…）」は、銘柄と、銘柄名の入った URL を外して出す
+    quiet = lambda s: log("  " + re.sub(r"^[^:]*: ", "", s.strip()).split("（")[0])
     for uid, doc in users.items():
         prev = store.read_news(uid)  # 読めなかった銘柄・テーマは、前のものを残す
         stocks = {}
@@ -785,13 +796,12 @@ def main():
             if (market, code) not in cache:
                 name, sector = _stock_info(market, code)
                 time.sleep(WAIT)
-                got = stock_news(market, code, name, log)
+                got = stock_news(market, code, name, quiet)
                 if got is None:
                     got = ((prev.get("stocks") or {}).get(f"{market}:{code}") or {}).get("items") or []
                 before = (prev.get("stocks") or {}).get(f"{market}:{code}") or {}
-                earn = next_earnings(market, code, before.get("earn"), log)
+                earn = next_earnings(market, code, before.get("earn"), quiet)
                 cache[(market, code)] = {"name": name, "sector": sector, "items": got, **({"earn": earn} if earn else {})}
-                log(f"  {market} {code} {name}: {len(got)} 本・決算 {earn}")
                 time.sleep(WAIT)
             stocks[f"{market}:{code}"] = {**cache[(market, code)], "kind": kind}
         # 持ち株のテーマ（持ち株の業種から。持ち株の多い業種を先に、4つまで）
@@ -803,19 +813,19 @@ def main():
         themes = []
         for label, (words, _) in sorted(counts.items(), key=lambda kv: -kv[1][1])[:4]:
             if label not in theme_cache:
-                got = theme_news(label, words, log)
+                got = theme_news(label, words, quiet)
                 if got is None:
                     got = next((th.get("items") or [] for th in prev.get("themes") or [] if th.get("name") == label), [])
                 theme_cache[label] = got
-                log(f"  テーマ {label}: {len(theme_cache[label])} 本")
                 time.sleep(WAIT)
             themes.append({"name": label, "items": theme_cache[label]})
         store.write_news(uid, {"updated": now, "stocks": stocks, "themes": themes})
         try:
             push_news(store, uid, doc, prev, stocks, log)
         except Exception as e:  # 通知が送れなくても、ニュースは書けている
-            log(f"  通知でつまずきました（{e}）")
-    log("持ち株・注目のニュースを書きました")
+            log(f"  通知でつまずきました（{type(e).__name__}）")
+    log(f"持ち株・注目のニュースを書きました（{len(cache)} 銘柄・記事 {sum(len(c['items']) for c in cache.values())} 本、"
+        f"記事の無い銘柄 {sum(not c['items'] for c in cache.values())}、テーマ {len(theme_cache)} 個）")
 
 
 if __name__ == "__main__":
