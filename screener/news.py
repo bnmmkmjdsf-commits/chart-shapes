@@ -600,7 +600,7 @@ def next_earnings(market, code, prev, log):
         log(f"  {code}: 決算の予定日が読めませんでした（{e}）")
     if not out and market == "jp" and code.isalnum() and len(code) == 4:
         try:
-            res = _get(f"https://webapi.yanoshin.jp/webapi/tdnet/list/{urllib.parse.quote(code)}.json?limit=100")
+            res = _get(f"https://webapi.yanoshin.jp/webapi/tdnet/list/{urllib.parse.quote(code)}.json?limit=300")  # 開示の多い会社でも、前の年のぶんまで届くように
             days = [(row.get("Tdnet") or {}).get("pubdate", "")[:10] for row in res.json().get("items", [])
                     if "決算短信" in ((row.get("Tdnet") or {}).get("title") or "") and "訂正" not in row["Tdnet"]["title"]]
             if days:
