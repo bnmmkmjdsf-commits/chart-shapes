@@ -15,10 +15,12 @@ import json
 import os
 import re
 import time
+import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 
 import requests
@@ -276,13 +278,12 @@ def _buzz_names():
     短すぎる呼び名（日本語2文字、英字3文字まで）は、ほかの言葉に当たりやすいので使わない（よく使われる呼び名は別）"""
     out = []
     for market in ("jp", "us"):
-        names = _get(f"{PAGE_URL}s/{market}/_names.json").json()
-        for code, name in names.items():
+        for code, name in _all_names(market).items():
             if code in ("N225", "NDX"):
                 continue
             aliases = ALIASES[market].get(code, [])
             if market == "jp":
-                short = re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
+                short = _short_jp(name)
                 variants = [v for v in {name, short} if _distinct(v)] + aliases
             else:
                 short = _short_name(name)
@@ -300,8 +301,8 @@ def _distinct(v):
     return len(v) >= 3
 
 
-# 見出しが銘柄のページそのもの（「○○(株)【1234】：株価・株式情報」など）の記事は数えない
-QUOTE_PAGE = re.compile(r"株価・株式情報|【[0-9A-Z]{3,5}】[：:]")
+# 見出しが銘柄や投資信託のページそのもの（「○○(株)【1234】：株価・株式情報」「○○ファンド【8931A236】：基準価格・投資信託情報」など）の記事は外す
+QUOTE_PAGE = re.compile(r"株価・株式情報|投資信託情報|【[0-9A-Z]{3,8}】[：:]")
 
 
 def buzz(pool, log):
@@ -314,13 +315,16 @@ def buzz(pool, log):
     names = _buzz_names()
     titles = {}
     for it in pool:  # 同じ見出しは1回だけ数える。後ろの「(フィスコ)」のような出どころは外して比べる
-        if QUOTE_PAGE.search(it["t"]):
+        if QUOTE_PAGE.search(it["t"]) or _sns(it):
             continue
         t = re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", it["t"])
         titles.setdefault(re.sub(r"\s+", "", t), {**it, "t": t})
     hits, variants_of = {}, {}
     for market, code, name, variants in names:
         found = [it for it in titles.values() if _in_title(it["t"], variants)]
+        if found:  # 名前の似た別の会社の記事を外す（全銘柄で比べると重いので、記事のあった銘柄だけ）
+            others = other_names(market, code, name, variants)
+            found = [it for it in found if _in_title(it["t"], variants, others)]
         if found:
             hits[f"{market}:{code}"] = (market, code, name, found)
             variants_of[f"{market}:{code}"] = variants
@@ -409,6 +413,17 @@ def _short_name(name):
     return re.sub(r"\s+", " ", name).strip()
 
 
+def _short_jp(name):
+    """日本株の社名から、「ホールディングス」などを外す"""
+    return re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
+
+
+@lru_cache(maxsize=None)
+def _all_names(market):
+    """チャートのある全銘柄の {コード: 名前}"""
+    return _get(f"{PAGE_URL}s/{market}/_names.json").json()
+
+
 def _stock_info(market, code):
     """公開中のページの銘柄ごとのファイルから、銘柄名と業種を引く（無ければコードと空）"""
     try:
@@ -445,7 +460,7 @@ def name_variants(market, code, name):
     """見出しで探す呼び名。社名、社名から「ホールディングス」などを外したもの、よく使われる呼び名、米国株はティッカーも"""
     out = [name]
     if market == "jp":
-        short = re.sub(r"ホールディングス|グループ|・|株式会社", "", name)
+        short = _short_jp(name)
         out += [short, re.sub(r"工業$", "工", short)]
     else:
         out += [_short_name(name), code]
@@ -459,13 +474,35 @@ def name_variants(market, code, name):
     return result
 
 
-def _in_title(title, variants):
-    """見出しに呼び名のどれかがあるか。英字の呼び名は大文字・小文字を区別せず、単語として探す（AMD が AMDA に当たらないように）"""
+def other_names(market, code, name, variants):
+    """呼び名を中に含む、別の会社の名前（クリエイト → カッパ・クリエイト、クリエイトSD など）。日本株だけ"""
+    if market != "jp":
+        return []
+    out = set()
+    for c, n in _all_names(market).items():
+        if c == code:
+            continue
+        for w in (n, _short_jp(n), re.sub(r"・?(ホールディングス|グループ)$", "", n), *ALIASES[market].get(c, [])):
+            if w not in name and any(v in w and v != w for v in variants):
+                out.add(w)
+    return sorted(out, key=len, reverse=True)  # 長い名前から先に消す
+
+
+def _in_title(title, variants, others=()):
+    """見出しに呼び名のどれかがあるか。others（名前の似た別の会社）のところは、無いものとして見る。
+
+    英字の呼び名は大文字・小文字を区別せず、単語として探す（AMD が AMDA に当たらないように）。
+    カタカナで始まる呼び名は、すぐ前もカタカナなら別の名前とみなす（クリエイトが「サウンドクリエイト」に当たらないように）
+    """
+    title = unicodedata.normalize("NFKC", title)
+    for w in others:
+        title = title.replace(unicodedata.normalize("NFKC", w), " ")
     for v in variants:
+        v = unicodedata.normalize("NFKC", v)
         if re.fullmatch(r"[A-Za-z0-9 .&\-]+", v):
             if re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", title, re.I):
                 return True
-        elif v in title:
+        elif re.search((r"(?<![ァ-ヶー])" if re.match(r"[ァ-ヶ]", v) else "") + re.escape(v), title):
             return True
     return False
 
@@ -473,8 +510,9 @@ def _in_title(title, variants):
 # スポーツと芸能の記事（会社の実業団チームや、お笑いの「ダウ90000」など）は、株の話ではないので外す。見出しにこのどれかがあれば外す
 SPORTS = re.compile(r"ダウ90000|ダウ９００００|芸人|お笑い|コント|漫才|俳優|女優|ドラマ|アイドル|歌手|紅白|マラソン|駅伝|陸上|実業団|選手|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
 
-# X（旧 Twitter）などの SNS の投稿をまとめたページ。アカウント名に銘柄名が入っているだけのことが多いので外す
-SNS_TITLE = re.compile(r"\(@\w+\)|（@\w+）|\bon (X|Twitter|Instagram|Threads)\s*$|^@\w+", re.I)
+# X（旧 Twitter）などの SNS の投稿をまとめたページ。アカウント名に銘柄名が入っているだけのことが多いので外す。
+# 「$三井金属 (5706.JP)$」のように銘柄を $ で書くのは、moomoo などの掲示板の投稿
+SNS_TITLE = re.compile(r"\$[^$()（）]+[(（][0-9A-Za-z.]+\.[A-Z]{2}[)）]|\(@\w+\)|（@\w+）|\bon (X|Twitter|Instagram|Threads)\s*$|^@\w+", re.I)
 SNS_SOURCE = ["Howl.Link", "X.com", "Twitter", "Instagram", "Threads", "TikTok", "Facebook"]
 
 
@@ -496,7 +534,13 @@ def stock_news(market, code, name, log):
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
         return None  # 前のものを残す
-    items = [it for it in items if _in_title(it["t"], variants) and not SPORTS.search(it["t"]) and not _sns(it)]
+    try:
+        others = other_names(market, code, name, variants)
+    except Exception as e:  # 全銘柄の名前が読めなくても、ニュースは出す
+        log(f"  名前の似た会社を調べられませんでした（{type(e).__name__}）")
+        others = []
+    items = [it for it in items if _in_title(it["t"], variants, others)
+             and not SPORTS.search(it["t"]) and not QUOTE_PAGE.search(it["t"]) and not _sns(it)]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
