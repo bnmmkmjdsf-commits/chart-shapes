@@ -236,14 +236,10 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 #searchlist .m { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
 #searchlist li.none { padding: 8px 14px; color: var(--muted); font-size: 0.8125rem; }
 #found { margin-bottom: 16px; scroll-margin-top: calc(var(--stick-h, 0px) + 10px); }
-/* スマホ: 切り替えの段のすぐ下に付いてくる。html に search-bottom があれば、画面の下に置く（--tabs-h などは measureBars が入れる） */
+/* スマホ: 切り替えの段のすぐ下に付いてくる（--tabs-h などは measureBars が入れる） */
 @media (max-width: 640px), (max-height: 620px) {
   #search { position: sticky; top: calc(var(--tabs-h, 0px) - 1px); z-index: 9; width: auto; max-width: none; margin: 0 -16px -6px; padding: 8px 16px; background: var(--bg); }
   #searchin { max-width: 460px; }
-  .search-bottom #search { position: fixed; top: auto; left: 0; right: 0; bottom: var(--kb-h, 0px); z-index: 11; margin: 0; padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
-  .search-bottom.typing #search { padding-bottom: 8px; }
-  .search-bottom #searchlist { bottom: 100%; margin: 0 0 4px; }
-  .search-bottom .wrap { padding-bottom: 100px; }
 }
 #found .acts { display: flex; gap: 8px; margin-top: 8px; }
 #found .acts button { appearance: none; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 0.8125rem; cursor: pointer; }
@@ -1311,29 +1307,20 @@ async function togglePush() {
 document.getElementById("pushbtn").addEventListener("click", togglePush);
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("searchbox").addEventListener("input", showSearch);
-// 銘柄を探す欄は、スクロールしても付いてくる。スマホで上（タブのすぐ下）に置くか、下に置くか。
-// 決まるまでの試し: アドレスの最後に #bottom を付けて開くと、下に置いた形を見られる
-const SEARCH_AT = location.hash === "#bottom" ? "bottom" : "top";
-document.documentElement.classList.toggle("search-bottom", SEARCH_AT === "bottom");
-// 付いてくる部分の高さと、キーボードに隠れていない画面の高さを測って、CSS に渡す
+// スクロールしても付いてくる部分（タブと銘柄を探す欄）の高さと、キーボードに隠れていない画面の高さを測って、CSS に渡す
 function measureBars() {
   const root = document.documentElement, seen = window.visualViewport;
   const height = (el) => el.getBoundingClientRect().height;
   const pinned = document.querySelector(".pinned"), tabs = document.querySelector(".tabs"), search = document.getElementById("search");
   const phone = getComputedStyle(pinned).display === "contents";
-  const typing = document.activeElement === document.getElementById("searchbox");
-  root.classList.toggle("typing", typing);
   root.style.setProperty("--tabs-h", `${height(tabs)}px`);
   root.style.setProperty("--stick-h", `${phone ? height(tabs) + height(search) : height(pinned)}px`);
   root.style.setProperty("--seen-h", `${seen ? seen.height : innerHeight}px`);
-  // iPhone はキーボードを出しても画面の下の位置が変わらないので、隠れたぶんだけ上げる
-  root.style.setProperty("--kb-h", `${typing && seen && seen.scale === 1 ? Math.max(0, innerHeight - seen.height - seen.offsetTop) : 0}px`);
 }
 const barSizes = new ResizeObserver(measureBars);
 document.querySelectorAll(".pinned, .tabs, #search").forEach((el) => barSizes.observe(el));
 window.addEventListener("resize", measureBars);
-if (window.visualViewport) for (const type of ["resize", "scroll"]) window.visualViewport.addEventListener(type, measureBars);
-for (const type of ["focus", "blur"]) document.getElementById("searchbox").addEventListener(type, measureBars);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", measureBars);
 measureBars();
 // 候補はキーボードでも選べる: ↓↑で動かし、Enter で決める（どれも選んでいなければ一番上）、Esc で閉じる。
 // 日本語の変換中（isComposing）の Enter や矢印は、変換のためのものなので何もしない
