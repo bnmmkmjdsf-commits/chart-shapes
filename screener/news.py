@@ -301,8 +301,8 @@ def _distinct(v):
     return len(v) >= 3
 
 
-# 見出しが銘柄や投資信託のページそのもの（「○○(株)【1234】：株価・株式情報」「○○ファンド【8931A236】：基準価格・投資信託情報」など）の記事は外す
-QUOTE_PAGE = re.compile(r"株価・株式情報|投資信託情報|【[0-9A-Z]{3,8}】[：:]")
+# 見出しが銘柄や投資信託のページそのもの（「○○(株)【1234】：株価・株式情報」「○○（1234）の業績・財務」「○○の保有銘柄一覧」など）の記事は外す
+QUOTE_PAGE = re.compile(r"株価・株(式|主)|投資信託情報|の業績・財務|の記事・開示|保有銘柄一覧|の株主優待\s*$|【[0-9A-Z]{3,8}】[：:]|^\d{3}[0-9A-Z]\s+\S+$")
 
 
 def buzz(pool, log):
@@ -321,7 +321,7 @@ def buzz(pool, log):
         titles.setdefault(re.sub(r"\s+", "", t), {**it, "t": t})
     hits, variants_of = {}, {}
     for market, code, name, variants in names:
-        found = [it for it in titles.values() if _in_title(it["t"], variants)]
+        found = [it for it in titles.values() if _in_title(it["t"], variants) and _not_clash(market, code, it["t"])]
         if found:  # 名前の似た別の会社の記事を外す（全銘柄で比べると重いので、記事のあった銘柄だけ）
             others = other_names(market, code, name, variants)
             found = [it for it in found if _in_title(it["t"], variants, others)]
@@ -515,6 +515,20 @@ def _in_title(title, variants, others=()):
     return False
 
 
+# 呼び名が、ほかの会社や言葉とそっくり同じ銘柄。need は見出しに要る言葉（無ければ外す）、drop は見出しにあったら外す言葉
+CLASH = {
+    "jp:3024": {"need": r"3024|管材|管工機材"},  # クリエイト: 記事の「クリエイト」は、ほぼドラッグストアのクリエイトSD
+    "jp:4631": {"drop": r"DIG(?![A-Za-z])|退職給付信託"},  # DIC: ベトナムの DIC Corp（DIG）
+    "jp:6315": {"drop": r"&TOWA|KO1KEYZ|ゆず|YUZU|セットリスト|TOWA内"},  # TOWA: 歌手やツアーの名前、同じ名前の別会社
+}
+
+
+def _not_clash(market, code, title):
+    rule = CLASH.get(f"{market}:{code}", {})
+    title = _plain_width(title)
+    return ("need" not in rule or bool(re.search(rule["need"], title))) and not ("drop" in rule and re.search(rule["drop"], title))
+
+
 # スポーツと芸能の記事（会社の実業団チームや、お笑いの「ダウ90000」など）は、株の話ではないので外す。見出しにこのどれかがあれば外す
 SPORTS = re.compile(r"ダウ90000|ダウ９００００|芸人|お笑い|コント|漫才|俳優|女優|ドラマ|アイドル|歌手|紅白|マラソン|駅伝|陸上|実業団|選手|優勝|大会|五輪|オリンピック|サッカー|野球|ラグビー|バレー|バスケ|ハンドボール|ホッケー|卓球|柔道|競泳|ゴルフ|リーグ|Ｖリーグ|Bリーグ")
 
@@ -547,7 +561,7 @@ def stock_news(market, code, name, log):
     except Exception as e:  # 全銘柄の名前が読めなくても、ニュースは出す
         log(f"  名前の似た会社を調べられませんでした（{type(e).__name__}）")
         others = []
-    items = [it for it in items if _in_title(it["t"], variants, others)
+    items = [it for it in items if _in_title(it["t"], variants, others) and _not_clash(market, code, it["t"])
              and not SPORTS.search(it["t"]) and not QUOTE_PAGE.search(it["t"]) and not _sns(it)]
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
