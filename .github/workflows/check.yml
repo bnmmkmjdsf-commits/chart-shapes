@@ -1,0 +1,41 @@
+name: 自動点検
+run-name: 点検 ${{ inputs.kind || (github.event.schedule == '15 0 * * 6' && 'weekly' || 'daily') }}
+
+on:
+  # ふだんは Claude の定期タスク（平日 17:21 が daily、土曜 8:47 が weekly）が動かす。
+  # 下の定期実行は予備（何時間も遅れることがある）。Claude から同じ点検が動いていれば、何もしない
+  schedule:
+    - cron: "45 8 * * 1-5"   # 日本時間 月〜金 17:45
+    - cron: "15 0 * * 6"     # 日本時間 土 9:15
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: daily は予定どおり動いたか（異常のときだけ通知）、weekly はデータの中身も（毎回通知）
+        type: choice
+        options: [daily, weekly]
+        default: daily
+
+permissions:
+  contents: read
+  actions: read               # 同じ点検がもう動いたかを見るため
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-news.txt
+      - run: pip install -r requirements.txt -r requirements-news.txt
+      - env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ github.ref == 'refs/heads/main' && secrets.FIREBASE_SERVICE_ACCOUNT || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KIND: ${{ inputs.kind || (github.event.schedule == '15 0 * * 6' && 'weekly' || 'daily') }}
+          BACKUP: ${{ github.event_name == 'schedule' && '--backup' || '' }}
+        run: python -u -m screener.check --kind "$KIND" $BACKUP

@@ -135,6 +135,34 @@ def _fill_live_close(bars, price):
     close.loc[last, fill.index] = fill.to_numpy()
 
 
+def _fill_index_bar(bars, symbols, log):
+    """指数の直近の足に空があれば、その日の1時間足から作って埋める。
+
+    Yahoo は、終わった日の指数の終値を空で返すことがある（2026/12/25 の日経平均）。指数はスクリーナーの株価が無く、
+    _fill_live_close では埋まらない。その日の1時間足が無ければ（休みの日など）、空のままにする
+    """
+    last = bars["close"].index[-1]
+    missing = [s for s in symbols if s in bars["close"].columns and pd.isna(bars["close"].at[last, s])]
+    if not missing:
+        return
+    try:
+        hours = prices.fetch_bars(missing, "1h", "5d", "指数の1時間足", log)
+    except Exception as error:  # 取れなくても、株のほうは作る
+        log(f"指数の1時間足が取れませんでした（{error}）")
+        return
+    pick = {"open": lambda x: x.iloc[0], "high": max, "low": min, "close": lambda x: x.iloc[-1]}
+    for symbol in missing:
+        if symbol not in hours["close"].columns:
+            continue
+        for key, choose in pick.items():
+            day = hours[key][symbol].dropna()
+            day = day[day.index.normalize() == last]
+            if len(day) and pd.isna(bars[key].at[last, symbol]):
+                bars[key].at[last, symbol] = float(choose(day))
+        close = bars["close"].at[last, symbol]
+        log(f"  {symbol}: {last:%m/%d} の終値が空" + ("で、1時間足にもありません" if pd.isna(close) else f"なので、1時間足から {close} を入れました"))
+
+
 # 市場ごとの時間帯と大引けの時刻
 MARKET_CLOSE = {"jp": ("Asia/Tokyo", 15, 30), "us": ("America/New_York", 16, 0)}
 # 売買代金タブに載せる銘柄の数（日米それぞれ。SBI証券のランキングと同じ50位まで）
@@ -278,6 +306,7 @@ def _build(market, log, site):
     log(f"{market}: 株価を取るのは {len(wide):,} 銘柄。日足を取得中...")
     daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # ☆を付けてからの値動きにも使うので2年取る
     _fill_live_close(daily, info["price"])
+    _fill_index_bar(daily, [symbol for symbol in indexes if symbol not in off_hours], log)
     extra_daily = None
     if off_hours:
         try:

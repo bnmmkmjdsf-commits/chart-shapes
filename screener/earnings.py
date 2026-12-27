@@ -49,8 +49,9 @@ def headlines(log=print, days=DAYS, known=()):
     now = pd.Timestamp.now("Asia/Tokyo")
     since = now - pd.Timedelta(days=days)
     months = sorted({f"{d:%Y%m}00" for d in pd.date_range(since.normalize(), now.normalize(), freq="D")}, reverse=True)
-    out = []
+    out, read = [], 0
     for month in months:
+        old = 0
         for page in range(1, MAX_PAGES + 1):
             try:
                 rows = ROW.findall(_page(month, page))
@@ -69,12 +70,15 @@ def headlines(log=print, days=DAYS, known=()):
                     continue
                 out.append({"id": title.group(1), "code": code.group(1), "at": when.isoformat(),
                             "date": f"{when:%m/%d}", "title": html.unescape(title.group(2)).strip()})
+            read += found
             time.sleep(WAIT)
             if not found or old:  # 最後のページを過ぎたか、見る期間より古くなったか、前回読んだところまで来た
                 break
         log(f"  株探 {month[:4]}/{month[4:6]}: ここまで {len(out):,} 件")
         if old:
             break
+    if not read:  # 新しい見出しが無いだけの日とは分ける（読めていないのに「動いた」ことにしない）
+        raise SystemExit("株探の決算速報が1件も読めませんでした（earnings.json はそのまま）")
     return out
 
 
@@ -432,8 +436,6 @@ def update(log=print, full=False):
         log("業績の悪い見出しか良くなった決算の見出しがまだ無いので、直近の見出しを全部読み直します")
     log("株探の決算速報を読んでいます...")
     new = headlines(log, known=[] if full else saved.get("seen", []))
-    if not new and not saved:
-        raise SystemExit("株探の決算速報が1件も読めませんでした（earnings.json はそのまま）")
     # 新しい見出しと、前に残した強い見出しを合わせて、銘柄ごとにいちばん良いものを残す
     # 業績の悪い見出し（weak）は、改善の銘柄に、それより新しい悪い決算が出ていないかを見るのに使う
     kept_weak = [s for s in saved.get("weak", []) if pd.Timestamp(s["at"]) >= since]
