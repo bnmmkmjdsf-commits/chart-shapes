@@ -89,8 +89,8 @@ h1 { font-size: 1.375rem; font-weight: 600; margin: 0; text-wrap: balance; }
 .sub { margin: 4px 0 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.5; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* 上の部分（見出し・切り替え・凡例・件数・銘柄を足す欄）は、スクロールしても画面の上に残す。動くのはカードだけ。
-   スマホでは残す部分が画面をふさぐので、切り替えの段だけ残す */
+/* 上の部分（見出し・切り替え・凡例・件数・銘柄を足す欄・銘柄を探す欄）は、スクロールしても画面の上に残す。動くのはカードだけ。
+   スマホでは残す部分が画面をふさぐので、切り替えの段と、銘柄を探す欄だけ残す */
 .pinned {
   position: sticky;
   top: 0;
@@ -106,8 +106,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 広い画面では、見出し・切り替え・凡例・件数を左に、ログインの欄（★注目）や持ち株を足す欄を右に並べて、上の部分を低くする */
 @media (min-width: 900px) and (min-height: 621px) {
   .pinned { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 460px); column-gap: 28px; row-gap: 10px; align-items: start; }
-  .pinned > header, .pinned > .tabs, .pinned > .legend, .pinned > #listhead { grid-column: 1; }
-  .pinned > #hold, .pinned > #transfer { grid-column: 2; grid-row: 1 / span 4; }
+  .pinned > header, .pinned > .tabs, .pinned > .legend, .pinned > #listhead, .pinned > #search { grid-column: 1; }
+  .pinned > #hold, .pinned > #transfer { grid-column: 2; grid-row: 1 / span 5; }
   #transfer { flex-direction: row; flex-wrap: wrap; align-items: center; }
   #transfer > p { flex-basis: 100%; }
 }
@@ -118,7 +118,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .pinned > .tabs { grid-column: 1; grid-row: 2; }
   .pinned > .legend { grid-column: 2; grid-row: 2; align-self: start; }
   .pinned > #listhead { grid-column: 2; grid-row: 2; align-self: end; }
-  .pinned > #hold, .pinned > #transfer { grid-column: 3; grid-row: 1 / 3; }
+  .pinned > #search { grid-column: 1 / 3; grid-row: 3; }
+  .pinned > #hold, .pinned > #transfer { grid-column: 3; grid-row: 1 / 4; }
 }
 @media (max-width: 640px), (max-height: 620px) {
   .pinned { display: contents; }
@@ -222,17 +223,28 @@ ul.news li > .nb { flex: 1; min-width: 0; }
 ul.news .clip { flex: none; appearance: none; border: none; background: none; padding: 0 2px; font-size: 1.125rem; line-height: 1.3; color: var(--muted); cursor: pointer; }
 ul.news .clip[aria-pressed="true"] { color: var(--star); }
 /* 銘柄検索窓: 名前かコードの一部で探し、候補を選ぶとカード（チャート・☆）と「持ち株に足す」を出す */
-#search { position: relative; margin: 14px 0 4px; max-width: 460px; }
-#search input { width: 100%; box-sizing: border-box; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 0.9375rem; }
+#search { width: 100%; max-width: 460px; }
+#searchin { position: relative; }
+/* 文字を16pxより小さくすると、iPhone は押したときに画面を拡大してしまう */
+#search input { width: 100%; box-sizing: border-box; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 1rem; }
 #search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#searchlist { position: absolute; z-index: 20; left: 0; right: 0; margin: 4px 0 0; padding: 4px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); }
+#searchlist { position: absolute; z-index: 20; left: 0; right: 0; max-height: calc(var(--seen-h, 100vh) - var(--stick-h, 0px) - 20px); overflow-y: auto; overscroll-behavior: contain; margin: 4px 0 0; padding: 4px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); }
 #searchlist button { display: flex; gap: 10px; width: 100%; padding: 8px 14px; border: none; background: none; color: var(--fg); font: inherit; font-size: 0.875rem; text-align: left; cursor: pointer; }
 #searchlist button:hover, #searchlist button:focus-visible, #searchlist button.active { background: var(--bg); }
 #searchlist button.active { box-shadow: inset 3px 0 0 var(--accent); }
 #searchlist .c { font-family: var(--font-num); color: var(--muted); min-width: 4.5em; }
 #searchlist .m { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
 #searchlist li.none { padding: 8px 14px; color: var(--muted); font-size: 0.8125rem; }
-#found { margin-bottom: 16px; }
+#found { margin-bottom: 16px; scroll-margin-top: calc(var(--stick-h, 0px) + 10px); }
+/* スマホ: 切り替えの段のすぐ下に付いてくる。html に search-bottom があれば、画面の下に置く（--tabs-h などは measureBars が入れる） */
+@media (max-width: 640px), (max-height: 620px) {
+  #search { position: sticky; top: calc(var(--tabs-h, 0px) - 1px); z-index: 9; width: auto; max-width: none; margin: 0 -16px -6px; padding: 8px 16px; background: var(--bg); }
+  #searchin { max-width: 460px; }
+  .search-bottom #search { position: fixed; top: auto; left: 0; right: 0; bottom: var(--kb-h, 0px); z-index: 11; margin: 0; padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
+  .search-bottom.typing #search { padding-bottom: 8px; }
+  .search-bottom #searchlist { bottom: 100%; margin: 0 0 4px; }
+  .search-bottom .wrap { padding-bottom: 100px; }
+}
 #found .acts { display: flex; gap: 8px; margin-top: 8px; }
 #found .acts button { appearance: none; padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 0.8125rem; cursor: pointer; }
 #found .acts button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -370,12 +382,13 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
     <button type="button" id="disconnect" hidden>ログアウト</button>
     <p id="notice" aria-live="polite"></p>
   </div>
+
+  <div id="search"><div id="searchin">
+    <input id="searchbox" type="search" autocomplete="off" aria-label="銘柄を探す（名前かコード）" placeholder="銘柄を探す（例: トヨタ 7203 NVDA）">
+    <ul id="searchlist" hidden></ul>
+  </div></div>
   </div>
 
-  <div id="search">
-    <input id="searchbox" type="search" autocomplete="off" aria-label="銘柄を探す" placeholder="銘柄を探す（名前かコード。例: トヨタ 7203 NVDA）">
-    <ul id="searchlist" hidden></ul>
-  </div>
   <div class="grid" id="found" hidden></div>
 
   <div id="news" hidden></div>
@@ -1298,6 +1311,30 @@ async function togglePush() {
 document.getElementById("pushbtn").addEventListener("click", togglePush);
 document.getElementById("connect").addEventListener("click", signIn);
 document.getElementById("searchbox").addEventListener("input", showSearch);
+// 銘柄を探す欄は、スクロールしても付いてくる。スマホで上（タブのすぐ下）に置くか、下に置くか。
+// 決まるまでの試し: アドレスの最後に #bottom を付けて開くと、下に置いた形を見られる
+const SEARCH_AT = location.hash === "#bottom" ? "bottom" : "top";
+document.documentElement.classList.toggle("search-bottom", SEARCH_AT === "bottom");
+// 付いてくる部分の高さと、キーボードに隠れていない画面の高さを測って、CSS に渡す
+function measureBars() {
+  const root = document.documentElement, seen = window.visualViewport;
+  const height = (el) => el.getBoundingClientRect().height;
+  const pinned = document.querySelector(".pinned"), tabs = document.querySelector(".tabs"), search = document.getElementById("search");
+  const phone = getComputedStyle(pinned).display === "contents";
+  const typing = document.activeElement === document.getElementById("searchbox");
+  root.classList.toggle("typing", typing);
+  root.style.setProperty("--tabs-h", `${height(tabs)}px`);
+  root.style.setProperty("--stick-h", `${phone ? height(tabs) + height(search) : height(pinned)}px`);
+  root.style.setProperty("--seen-h", `${seen ? seen.height : innerHeight}px`);
+  // iPhone はキーボードを出しても画面の下の位置が変わらないので、隠れたぶんだけ上げる
+  root.style.setProperty("--kb-h", `${typing && seen && seen.scale === 1 ? Math.max(0, innerHeight - seen.height - seen.offsetTop) : 0}px`);
+}
+const barSizes = new ResizeObserver(measureBars);
+document.querySelectorAll(".pinned, .tabs, #search").forEach((el) => barSizes.observe(el));
+window.addEventListener("resize", measureBars);
+if (window.visualViewport) for (const type of ["resize", "scroll"]) window.visualViewport.addEventListener(type, measureBars);
+for (const type of ["focus", "blur"]) document.getElementById("searchbox").addEventListener(type, measureBars);
+measureBars();
 // 候補はキーボードでも選べる: ↓↑で動かし、Enter で決める（どれも選んでいなければ一番上）、Esc で閉じる。
 // 日本語の変換中（isComposing）の Enter や矢印は、変換のためのものなので何もしない
 document.getElementById("searchbox").addEventListener("keydown", (e) => {
