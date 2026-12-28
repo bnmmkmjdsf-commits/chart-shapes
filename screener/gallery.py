@@ -10,12 +10,13 @@ Yahoo Finance と JPX からデータを取って作る。GitHub Actions で平�
 """
 import argparse
 import json
+import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import cross, earnings, jpx, page, prices, published
+from . import cross, earnings, jpx, news, page, prices, published
 
 # チャートに描く足の本数（日足で約半年）
 CHART_BARS = 120
@@ -335,6 +336,7 @@ def _build(market, log, site):
             log(f"米国株の決算が読めませんでした（{error}）。業績タブの米国株は、公開中のページのものを残します")
             earn = _published_us_earn(log)
     result["earn"] = _mark_since(_liquid(earn, market, info, daily, log), market, info, daily["close"], log)
+    _mark_next(result["earn"], market, log)
     result["rank"] = _rank(info, daily, market)
     return result
 
@@ -421,6 +423,22 @@ def _liquid(earn, market, info, daily, log):
     log(f"{market}: 売買代金で絞った業績タブ: 好決算 {len(earn.get('stocks', []))} → {len(out['stocks'])} 銘柄、"
         f"改善 {len(earn.get('improve', []))} → {len(out['improve'])} 銘柄（1日 {limit:,.0f} 以上）")
     return out
+
+
+def _mark_next(earn, market, log):
+    """業績タブの銘柄に、次の決算の手がかり（earn。形は news.next_earnings）を付ける。
+    見出しは上方修正や増配のこともあり、発表の日からは次の決算が分からないので、持ち株・注目と同じやり方で1銘柄ずつ調べる"""
+    try:
+        before = json.loads(published.payload())[market]["earn"]
+        known = {s["code"]: s.get("earn") for s in before.get("stocks", []) + before.get("improve", [])}
+    except Exception:
+        known = {}
+    rows, found = earn["stocks"] + earn["improve"], 0
+    for row in rows:
+        row["earn"] = news.next_earnings(market, row["code"], known.get(row["code"]), log)
+        found += bool(row["earn"].get("next") or row["earn"].get("about"))
+        time.sleep(0.5)
+    log(f"{market}: 次の決算の日が分かった銘柄 {found} / {len(rows)}")
 
 
 def _published_us_earn(log):
