@@ -24,9 +24,6 @@ CHART_BARS = 120
 # カードのチャートと、持ち株・注目の札の「抜け」（短期線と中期線）は日足で見る。
 # 週足などほかの足は、銘柄を押した先の株探で見る。日足は、決算の発表からの値動き・今の株価・売買代金にも使う
 FRAMES = {"d": {"label": "日足", "ma": (5, 25, 75)}}
-# 平均線からの離れ具合（_apart）: 25日線から何%離れているかを、この1年（250日）のうち上下5%を除いた幅と比べる。
-# 比べる日数が APART_MIN 日に満たない銘柄は、幅を出さない
-APART_LINE, APART_DAYS, APART_EDGE, APART_MIN = 25, 250, 0.05, 120
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "site" / "index.html"
 # 米国株の業種は Yahoo のセクター（11分類）を日本語にして出す。日本株は JPX の33業種をそのまま使う
 US_SECTORS = {
@@ -246,25 +243,6 @@ def _charts(frame, bars, symbols):
     return charts
 
 
-def _apart(close):
-    """終値の列1つから、25日線からの離れ具合（%）と、その銘柄のいつもの幅 [今, 下, 上]。持ち株と注目のカードの行と札に使う。
-
-    いつもの幅は、この1年（APART_DAYS 日）の離れ具合のうち、上下 APART_EDGE ずつを除いたところ。同じ +15% でも、
-    ふだんからよく動く銘柄ではふつうのことなので、一律の線を引かず、その銘柄と比べる。ページは幅の外なら札を付ける。
-    上場して日が浅い銘柄は比べる日数が足りないので [今] だけ、25日に満たなければ None
-    """
-    close = close.dropna()
-    apart = ((close / close.rolling(APART_LINE).mean() - 1) * 100).dropna().iloc[-APART_DAYS:]
-    if not len(apart) or not np.isfinite(apart.iloc[-1]):
-        return None
-    now = round(float(apart.iloc[-1]), 1)
-    if len(apart) < APART_MIN:
-        return [now]
-    low, high = (float(v) for v in apart.quantile([APART_EDGE, 1 - APART_EDGE]))
-    digits = 0 if high - low >= 10 else 1  # 為替のようにほとんど動かないものは、小数も出さないと幅がつぶれる
-    return [now, round(low, digits), round(high, digits)]
-
-
 def _write_stock(folder, code, data):
     (folder / f"{code}.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
@@ -274,7 +252,7 @@ def _stock_files(info, frames, folder, extra=None):
 
     どの銘柄が登録されるかはページを作る側では分からない。全銘柄ぶんをページに埋め込むと重いので、
     ファイルを分けて、ページが要る銘柄だけ読みに行く。frames は {足の種類: ローソク足の表}。
-    ファイルの中身は {name, sector, 足の種類: _charts の1銘柄ぶん, apart: _apart（日足があるとき）}。
+    ファイルの中身は {name, sector, 足の種類: _charts の1銘柄ぶん}。
     """
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.json"):  # 上場をやめた銘柄のファイルを残さない
@@ -285,10 +263,6 @@ def _stock_files(info, frames, folder, extra=None):
         for frame, bars in source.items():
             for symbol, chart in _charts(frame, bars, symbols).items():
                 stocks.setdefault(symbol, {})[frame] = chart
-                if frame == "d":
-                    apart = _apart(bars["close"][symbol])
-                    if apart:
-                        stocks[symbol]["apart"] = apart
     names = {}
     for symbol, charts in stocks.items():
         row = info.loc[symbol]

@@ -497,12 +497,6 @@ function freshCrosses(market, code) {
 }
 const crossBadges = (market, code) => freshCrosses(market, code).map((c) =>
   `<span class="badge ${c.up ? "cu" : "cd"}">${FRAMES[c.frame].name} ${c.up ? "上抜け" : "下抜け"}${c.ago ? `（${c.ago}${FRAMES[c.frame].ago}）` : ""}</span>`).join("");
-// 25日線からの離れ具合。apart は gallery.py の _apart（[今の%, いつもの幅の下, 上]。上場して日が浅い銘柄は [今の%] だけ）。
-// 幅は銘柄ごとに、この1年の離れ具合から決める。幅の外に出たときだけ「離れすぎ」の札を付ける
-const apartSide = (a) => (!a || a.length < 3 ? 0 : a[0] > a[2] ? 1 : a[0] < a[1] ? -1 : 0);
-const apartBadge = (a) => (apartSide(a) ? `<span class="badge ${apartSide(a) > 0 ? "cu" : "cd"}">${apartSide(a) > 0 ? "上" : "下"}に離れすぎ</span>` : "");
-const signed = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v);
-const apartRow = (a) => (a ? `<div class="since">25日線から <b class="${a[0] > 0 ? "gain" : a[0] < 0 ? "loss" : ""}">${pct(a[0])}</b>${a.length > 2 ? `（いつもは ${signed(a[1])}〜${signed(a[2])}%）` : ""}</div>` : "");
 // 持ち株と注目は、Google でログインしたクラウドの一覧（1つだけ）を、どの端末でもそのまま出す。端末ごとには持たない。
 // ログインしていない端末では出さず、ログインのボタンを出す
 const SHARED = { fav: [], hold: [] };  // ログイン中のクラウドの一覧（{market, code} と {market, code, price, from}）
@@ -831,7 +825,7 @@ const noteNews = (note) => {
   return `<ul class="buzzt"><li>${title}<span class="src">${esc(note.date)} 発表${note.id ? "・株探" : ""}</span></li></ul>`;
 };
 // カード。s は銘柄（body にチャートか、チャートが無い理由）。
-// opts.own が true なら（持ち株・注目）抜けの札と、25日線からの離れ具合（s.apart）を出す。opts.since なら☆を付けてからの値動きを出す。
+// opts.own が true なら（持ち株・注目）抜けの札を出す。opts.since なら☆を付けてからの値動きを出す。
 // opts.drop なら、☆の代わりに持ち株から外す × を付ける
 function card(market, s, opts = {}) {
   const fav = favOf(market, s.code);
@@ -873,10 +867,9 @@ function card(market, s, opts = {}) {
       ${opts.note ? `${opts.note.move != null ? `<div class="since">決算の発表から <b class="${opts.note.move > 0 ? "gain" : opts.note.move < 0 ? "loss" : ""}">${pct(opts.note.move)}</b>${opts.note.excess != null ? `（相場より ${pct(opts.note.excess)}）` : ""}${noteNextEarn(opts.note) ? `・次の決算 ${noteNextEarn(opts.note)}` : ""}</div>` : ""}` : ""}
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
       ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
-      ${plain ? apartRow(s.apart) : ""}
       ${plain && nextText ? `<div class="since">次の決算 <b>${esc(nextText)}</b></div>` : ""}
       ${talk ? `<div class="since">${talk.label} <b>${talk.count}本</b>${talk.days ? `（いつもは1日 ${talk.usual}本）` : ""}</div>` : ""}
-      ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}${plain ? apartBadge(s.apart) : ""}</div>` : ""}
+      ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
     ${opts.buzz ? `<a class="cardbody" href="${esc(link)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${s.body ?? chart(s)}</a>
@@ -923,8 +916,7 @@ function ownCard(market, code, opts = {}, known = {}) {
   const body = file === "loading" ? `<p class="gone">読み込み中…</p>`
     : bars ? stockChart(bars, FRAMES[state.frame].sizes)
       : `<p class="gone">この銘柄の${loaded ? FRAMES[state.frame].name + "は、まだありません。" : "株価は、いま取れていません。"}</p>`;
-  const s = { code, name: (loaded && file.name) || known.name || code, sector: (loaded && file.sector) || known.sector || "", body,
-    apart: loaded ? file.apart : null };
+  const s = { code, name: (loaded && file.name) || known.name || code, sector: (loaded && file.sector) || known.sector || "", body };
   return card(market, s, { ...opts, own: true });
 }
 
