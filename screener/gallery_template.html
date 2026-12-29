@@ -847,7 +847,7 @@ function card(market, s, opts = {}) {
   const plain = opts.own && !opts.note && !opts.rank && !opts.buzz && opts.quote === undefined;
   const mineStock = plain && newsState.mine && newsState.mine.stocks ? newsState.mine.stocks[`${market}:${s.code}`] : null;
   const nextText = mineStock ? ownNextEarn(mineStock.earn) : "";
-  const talk = plain ? buzzCountOf(market, s.code) : null;
+  const talk = plain ? buzzCountOf(market, s.code, mineStock && mineStock.days) : null;
   const newsLi = (it) => `<li><a href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener">${it.k ? `<span class="badge cu">${esc(it.k)}</span>` : ""}${esc(it.t)}</a><span class="src">${esc(it.s || "")}${it.d ? `・${agoText(it.d)}` : ""}</span></li>`;
   const items = (mineStock && mineStock.items) || [];
   const { shown, rest } = splitShown(items, [s.name, shortName(s.name), s.code]);
@@ -868,7 +868,7 @@ function card(market, s, opts = {}) {
       ${opts.rank ? `<div class="since">${opts.rank.n}位・売買代金 <b>${turnoverText(market, opts.rank.turnover)}</b>${opts.rank.change != null ? `・前日比 <b class="${opts.rank.change > 0 ? "gain" : opts.rank.change < 0 ? "loss" : ""}">${pct(opts.rank.change)}</b>` : ""}</div>` : ""}
       ${opts.buzz ? `<div class="since">今日の記事 <b>${opts.buzz.count}本</b>${opts.buzz.days ? `（いつもは1日 ${opts.buzz.usual}本）` : ""}</div>` : ""}
       ${plain && nextText ? `<div class="since">次の決算 <b>${esc(nextText)}</b></div>` : ""}
-      ${talk ? `<div class="since">今日の記事 <b>${talk.count}本</b>${talk.days ? `（いつもは1日 ${talk.usual}本）` : ""}</div>` : ""}
+      ${talk ? `<div class="since">${talk.label} <b>${talk.count}本</b>${talk.days ? `（いつもは1日 ${talk.usual}本）` : ""}</div>` : ""}
       ${opts.own && !opts.note && !opts.rank && !opts.buzz ? `<div class="alerts">${crossBadges(market, s.code)}</div>` : ""}
       ${opts.buzz ? "" : s.body ?? chart(s)}
     </a>
@@ -932,13 +932,18 @@ function loadBuzz() {
   fetch(`buzz.json?t=${Date.now()}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
     .then((d) => { buzzState.data = d; render(); });
 }
-// 1銘柄の、今日の記事の見出しに名前が出た本数と、いつもの1日の本数（buzz.json の days。話題タブと同じ数え方）
-function buzzCountOf(market, code) {
-  const days = (buzzState.data && buzzState.data.days) || {}, keys = Object.keys(days).sort();
+// 1銘柄の、いちばん新しい日の記事の本数と、いつもの1日の本数。own は、持ち株・注目の銘柄ごとに集めた記事の日ごとの本数（news.py の _per_day）。
+// まだ無いとき（足したばかりの銘柄など）は、経済ニュースの中に名前が出た本数（buzz.json の days。話題タブと同じ数え方）
+function buzzCountOf(market, code, own) {
+  const all = (buzzState.data && buzzState.data.days) || {}, key = `${market}:${code}`;
+  const of = (d) => (own ? own[d] : all[d][key]) || 0;
+  const keys = Object.keys(own || all).sort();
   if (!keys.length) return null;
-  const key = `${market}:${code}`, today = keys[keys.length - 1], past = keys.slice(0, -1);
-  const usual = past.length ? past.reduce((sum, d) => sum + (days[d][key] || 0), 0) / past.length : 0;
-  return { count: days[today][key] || 0, usual: Math.round(usual * 10) / 10, days: past.length };
+  const last = keys[keys.length - 1], past = keys.slice(0, -1);
+  const usual = past.length ? past.reduce((sum, d) => sum + of(d), 0) / past.length : 0;
+  // 日付が変わってからまだニュースの更新が無いときは「今日」と書かない
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), [, m, d] = last.split("-").map(Number);
+  return { count: of(last), usual: Math.round(usual * 10) / 10, days: past.length, label: last === today ? "今日の記事" : `${m}/${d}の記事` };
 }
 const newsState = { general: null, generalAt: 0, mine: null, mineAt: 0, mineUid: null, error: "" };
 const agoText = (iso) => {

@@ -48,6 +48,8 @@ IMPORTANT = re.compile(r"日銀|FRB|利上げ|利下げ|金利|為替|円安|円
 BUZZ_FEEDS = [
     ("Google ニュース", "https://news.google.com/rss/search?q=%E6%A0%AA%E4%BE%A1%20OR%20%E9%8A%98%E6%9F%84%20OR%20%E3%82%B9%E3%83%88%E3%83%83%E3%83%97%E9%AB%98%20OR%20%E6%80%A5%E9%A8%B0%20OR%20%E6%80%A5%E8%90%BD%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
     ("Google ニュース", "https://news.google.com/rss/search?q=%E6%A5%AD%E7%B8%BE%20OR%20%E5%8F%97%E6%B3%A8%20OR%20%E6%8F%90%E6%90%BA%20OR%20%E8%B2%B7%E5%8F%8E%20OR%20%E6%96%B0%E8%A3%BD%E5%93%81%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
+    # 値動きの大きかった銘柄（小さめの会社の記事は、上の2つにはあまり入ってこない）
+    ("Google ニュース", "https://news.google.com/rss/search?q=%28%E5%8B%95%E6%84%8F%E6%A0%AA%20OR%20%E3%82%AB%E3%82%A4%E6%B0%97%E9%85%8D%20OR%20%E3%82%B9%E3%83%88%E3%83%83%E3%83%97%E9%AB%98%20OR%20%E6%80%A5%E4%BC%B8%20OR%20%E7%B6%9A%E6%80%A5%E9%A8%B0%29%20when%3A1d&hl=ja&gl=JP&ceid=JP:ja"),
 ]
 GENERAL_COUNT = 30     # 経済ニュースに残す本数
 GENERAL_DAYS = 1       # 経済ニュースは直近1日
@@ -288,9 +290,25 @@ def _buzz_names():
             else:
                 short = _short_name(name)
                 variants = ([short] if len(short) >= 4 and not short.isupper() or len(short) >= 5 else []) + aliases
+            for short in short_name(market, code):
+                # ここでは全部の記事から探すので、ほかの言葉に当たりにくい略称だけを使う。英字（EDP など）は、株の記事が使う
+                # 全角（ＥＤＰ）のときだけ。3文字までの略称と、社名の一部を切り取っただけのカタカナ（ロードスター〔車の名前〕など）は使わない
+                if short.isascii():
+                    variants = variants + [_full_width(short)]
+                elif len(short) >= 4 and not (re.fullmatch(r"[ァ-ヶー]+", short) and short in name):
+                    variants = variants + [short]
             if variants:
                 out.append((market, code, name, variants))
     return out
+
+
+def _full_width(text):
+    return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in text)
+
+
+def _title_key(title):
+    """同じ見出しかを比べる形。後ろの「(フィスコ)」のような出どころと空白を外す"""
+    return re.sub(r"\s+", "", re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", title))
 
 
 def _distinct(v):
@@ -318,7 +336,7 @@ def buzz(pool, log):
         if QUOTE_PAGE.search(it["t"]) or _sns(it):
             continue
         t = re.sub(r"\s*[（(][^（）()]*[）)]\s*$", "", it["t"])
-        titles.setdefault(re.sub(r"\s+", "", t), {**it, "t": t})
+        titles.setdefault(_title_key(t), {**it, "t": t})
     hits, variants_of = {}, {}
     for market, code, name, variants in names:
         found = [it for it in titles.values() if _in_title(it["t"], variants) and _not_clash(market, code, it["t"])]
@@ -424,6 +442,19 @@ def _all_names(market):
     return _get(f"{PAGE_URL}s/{market}/_names.json").json()
 
 
+@lru_cache(maxsize=None)
+def _short_names():
+    """株探やみんかぶが見出しで使う略称 {コード: 略称}（ＥＤＰ・浜ホトなど。社名と違うものだけ）。
+    株探の決算速報の見出しから拾ったもの。作り直すときは python -m screener.earnings --names"""
+    return json.loads((Path(__file__).parent / "short_names.json").read_text(encoding="utf-8"))
+
+
+def short_name(market, code):
+    """見出しで使われる略称を [略称] で（無ければ空）。英字2文字までは、ほかの言葉に当たりやすいので使わない"""
+    short = _short_names().get(code, "") if market == "jp" else ""
+    return [short] if len(short) >= 3 or len(short) == 2 and not short.isascii() else []
+
+
 def _stock_info(market, code):
     """公開中のページの銘柄ごとのファイルから、銘柄名と業種を引く（無ければコードと空）"""
     try:
@@ -444,6 +475,7 @@ ALIASES = {
         "7013": ["IHI"], "278A": ["テラドローン"], "8306": ["三菱UFJ", "MUFG"], "8316": ["三井住友FG", "SMFG"],
         "8411": ["みずほ"], "9984": ["ソフトバンクG", "SBG"], "9432": ["NTT"], "6501": ["日立"], "7203": ["トヨタ"],
         "6758": ["ソニー"], "8058": ["三菱商"], "8031": ["三井物"], "4661": ["OLC", "東京ディズニー"],
+        "2702": ["マクドナルド"],
     },
     "us": {
         "NDX": ["ナスダック"], "NVDA": ["エヌビディア"], "AAPL": ["アップル"], "MSFT": ["マイクロソフト"],
@@ -500,11 +532,14 @@ def _in_title(title, variants, others=()):
     英字の呼び名は大文字・小文字を区別せず、単語として探す（AMD が AMDA に当たらないように）。
     カタカナで始まる呼び名は、すぐ前もカタカナなら別の名前とみなす（クリエイトが「サウンドクリエイト」に当たらないように）
     """
-    title = _plain_width(title)
+    raw, title = title, _plain_width(title)
     for w in others:
         title = title.replace(_plain_width(w), " ")
     lower = title.lower()
-    for v in map(_plain_width, variants):
+    for v in variants:
+        if re.match(r"[！-～]", v) and v not in raw:  # 全角の英字で渡された呼び名は、見出しも全角のときだけ
+            continue
+        v = _plain_width(v)
         if v.lower() not in lower:  # 全銘柄 × 全部の見出しで呼ばれるので、まず軽く見る
             continue
         if re.fullmatch(r"[A-Za-z0-9 .&\-]+", v):
@@ -543,8 +578,10 @@ def _sns(item):
 
 
 def stock_news(market, code, name, log):
-    """1銘柄のニュース。Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
-    見出しにその銘柄の呼び名がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる"""
+    """1銘柄のニュースと、日ごとの記事の本数。(記事, {日付: 本数}) を返す。読めなかったら (None, None)。
+    Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
+    見出しにその銘柄の呼び名か略称がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる。
+    略称（ＥＤＰ など）は検索の言葉には足さない（正式な名前で見つかった記事の見出しを見るときだけ使う。別のものに当たらないように）"""
     variants = name_variants(market, code, name)
     query = "(" + " OR ".join(f'"{v}"' for v in variants if v != code or market == "us") + ")"
     items = []
@@ -555,7 +592,8 @@ def stock_news(market, code, name, log):
             items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした（{e}）")
-        return None  # 前のものを残す
+        return None, None  # 前のものを残す
+    variants = variants + short_name(market, code)
     try:
         others = other_names(market, code, name, variants)
     except Exception as e:  # 全銘柄の名前が読めなくても、ニュースは出す
@@ -563,13 +601,35 @@ def stock_news(market, code, name, log):
         others = []
     items = [it for it in items if _in_title(it["t"], variants, others) and _not_clash(market, code, it["t"])
              and not SPORTS.search(it["t"]) and not QUOTE_PAGE.search(it["t"]) and not _sns(it)]
+    days = _per_day(items)
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
             items += _disclosures(code)
         except Exception as e:
             log(f"  {code}: 開示が読めませんでした（{e}）")
-    return _distinct_titles(_recent(items, STOCK_DAYS, 100), variants, STOCK_COUNT)  # 同じ話題の記事は新しい1本だけ
+    names = variants + [_full_width(v) for v in variants if v.isascii()]
+    return _distinct_titles(_recent(items, STOCK_DAYS, 100), names, STOCK_COUNT), days  # 同じ話題の記事は新しい1本だけ
+
+
+def _per_day(items):
+    """日ごと（日本時間）の記事の本数 {"2026-12-29": 12}。同じ見出しは1回だけ数える（話題タブと同じ）。
+    今日と、その前の BUZZ_DAYS 日ぶん。記事の無い日は0"""
+    jst = timezone(timedelta(hours=9))
+    today = datetime.now(jst)
+    seen = {(today - timedelta(days=n)).strftime("%Y-%m-%d"): set() for n in range(BUZZ_DAYS + 1)}
+    for it in items:
+        if it["d"]:
+            day = datetime.fromisoformat(it["d"].replace("Z", "+00:00")).astimezone(jst).strftime("%Y-%m-%d")
+            if day in seen:
+                seen[day].add(_title_key(it["t"]))
+    return {d: len(t) for d, t in sorted(seen.items())}
+
+
+def _merge_days(now, before):
+    """日ごとの本数を、前の回までの記録と合わせる（検索で出てこなくなった古い記事を、減らさないように多いほうを取る）"""
+    before = before or {}
+    return {d: max(n, before.get(d) or 0) for d, n in now.items()} if now else before
 
 
 def _about_next(days):
@@ -713,7 +773,8 @@ def push_news(store, uid, doc, prev, stocks, log):
         if before is None:
             continue
         market, code = key.split(":", 1)
-        fresh = new_items(before.get("items") or [], now.get("items") or [], [now.get("name") or "", code])
+        fresh = new_items(before.get("items") or [], now.get("items") or [],
+                          [now.get("name") or "", code, *short_name(market, code), *map(_full_width, short_name(market, code))])
         if not fresh:
             continue
         fresh = sorted(fresh, key=lambda it: it.get("d") or "", reverse=True)
@@ -784,7 +845,9 @@ def main():
     for one in filter(None, args.sample.split(",")):
         market, code = one.split(":")
         name = _stock_name(market, code)
-        for it in stock_news(market, code, name, log):
+        items, days = stock_news(market, code, name, log)
+        log(f"  {code} {name} | 日ごとの本数 {days}")
+        for it in items or []:
             log(f"  {code} {name} | {it['d']} | {it['s']} | {it['t']}")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -821,12 +884,13 @@ def main():
             if (market, code) not in cache:
                 name, sector = _stock_info(market, code)
                 time.sleep(WAIT)
-                got = stock_news(market, code, name, quiet)
-                if got is None:
-                    got = ((prev.get("stocks") or {}).get(f"{market}:{code}") or {}).get("items") or []
                 before = (prev.get("stocks") or {}).get(f"{market}:{code}") or {}
+                got, days = stock_news(market, code, name, quiet)
+                if got is None:
+                    got = before.get("items") or []
+                days = _merge_days(days, before.get("days"))
                 earn = next_earnings(market, code, before.get("earn"), quiet)
-                cache[(market, code)] = {"name": name, "sector": sector, "items": got, **({"earn": earn} if earn else {})}
+                cache[(market, code)] = {"name": name, "sector": sector, "items": got, **({"days": days} if days else {}), **({"earn": earn} if earn else {})}
                 time.sleep(WAIT)
             stocks[f"{market}:{code}"] = {**cache[(market, code)], "kind": kind}
         # 持ち株のテーマ（持ち株の業種から。持ち株の多い業種を先に、4つまで）

@@ -14,6 +14,7 @@ from pathlib import Path
 import html
 import re
 import time
+import unicodedata
 import urllib.request
 
 import pandas as pd
@@ -450,7 +451,37 @@ def update(log=print, full=False):
     log(f"earnings.json を書きました: 新しい見出し {len(new):,} 件、好決算 {len(ranked):,}、改善 {len(improve_items):,}、業績の悪い銘柄 {len(weak_items):,}")
 
 
+# 株探が見出しで使う銘柄の略称（ＥＤＰ・浜ホトなど）。ニュースを集めるとき（news.py）に、見出しがどの銘柄のものか見分けるのに使う
+SHORT_NAMES = Path(__file__).with_name("short_names.json")
+NAME_DAYS = 40  # 略称を拾う日数（株探に残っている決算速報は、だいたいひと月ぶん。前に拾った略称は残すので、足していける）
+
+
+def save_short_names(rows, log=print):
+    """決算速報の見出し（「ＥＤＰ、今期最終を赤字拡大に下方修正」）の頭から略称を拾い、社名では見つけられないものだけを書く。
+    前に拾ったものは残し（手で足してもよい）、別の会社の社名とそっくり同じになる略称は使わない"""
+    from . import jpx, news
+
+    plain = lambda s: re.sub(r"[\s・.]", "", unicodedata.normalize("NFKC", s))
+    names = {row.code: row.name for row in jpx.listing().itertuples()}
+    owners = {plain(name).lower(): code for code, name in names.items()}
+    out = json.loads(SHORT_NAMES.read_text(encoding="utf-8")) if SHORT_NAMES.exists() else {}
+    for row in rows:
+        head, found, _ = row["title"].partition("、")
+        short, code = unicodedata.normalize("NFKC", head).strip(), row["code"]
+        if found and code in names and 2 <= len(short) <= 12:
+            out[code] = short
+    out = {c: s for c, s in sorted(out.items())
+           if c in names and not news._in_title(s, news.name_variants("jp", c, names[c])) and owners.get(plain(s).lower(), c) == c}
+    SHORT_NAMES.write_text(json.dumps(out, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
+    log(f"{SHORT_NAMES.name} に {len(out):,} 銘柄の略称を書きました（見出し {len(rows):,} 件から）")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="株探の決算速報を読み、earnings.json を新しくする（GitHub Actions からは読めない）")
     parser.add_argument("--full", action="store_true", help="前回の続きではなく、直近 DAYS 日ぶんを全部読み直す")
-    update(full=parser.parse_args().full)
+    parser.add_argument("--names", action="store_true", help="銘柄の略称（short_names.json）を作り直す。earnings.json は変えない")
+    args = parser.parse_args()
+    if args.names:
+        save_short_names(headlines(days=NAME_DAYS))
+    else:
+        update(full=args.full)
