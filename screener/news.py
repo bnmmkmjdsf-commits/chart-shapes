@@ -1,4 +1,4 @@
-"""ニュースタブのデータを集める。GitHub Actions が1時間ごとに動かす（.github/workflows/news.yml）。
+"""ニュースタブのデータを集める。GitHub Actions（.github/workflows/news.yml）で動かす。
 
 ・経済ニュース: いくつかのニュースの RSS をまとめ、新しい順に news.json（公開ページに置く）へ書く
 ・持ち株・注目のニュース: Firestore の users/{id}（ページで登録した持ち株と注目）を読み、銘柄ごとに

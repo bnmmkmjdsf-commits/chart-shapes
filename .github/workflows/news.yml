@@ -2,7 +2,7 @@ name: ニュースを更新
 
 on:
   schedule:
-    - cron: "17 * * * *"   # 1時間ごと（毎時17分。0分は混むので外す）
+    - cron: "17 * * * *"   # 予備と土日用（毎時17分。何時間も抜けることがあるので、平日はふだん Claude の定期タスクが1日4回動かす）
   push:                    # ニュースの作りを変えたら、すぐ試す（main 以外のブランチでは公開せず、作った news.json を成果物に残す）
     paths: [screener/news.py, .github/workflows/news.yml, requirements-news.txt]
   workflow_dispatch:
