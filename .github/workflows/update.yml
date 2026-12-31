@@ -2,6 +2,7 @@ name: チャート一覧を更新
 
 on:
   schedule:
+    # 予備。ふだんは Claude の定期タスクが同じ更新を先に済ませているので、株価がもう新しければ何もしない（下の needed）。
     # それぞれの市場が閉じた後に、その市場だけ取り直す（下の MARKETS で cron の文字列と見比べている）
     - cron: "0 22 * * 1-5"   # 日本時間 火〜土 7:00（米国市場の月〜金の終値のあと）→ 米国株
     - cron: "30 7 * * 1-5"   # 日本時間 月〜金 16:30（東証の終値のあと）→ 日本株
@@ -28,8 +29,26 @@ concurrency:
   group: update-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # 株価を取り直す市場
+  MARKETS: ${{ github.event.schedule == '0 22 * * 1-5' && 'us' || github.event.schedule == '30 7 * * 1-5' && 'jp' || inputs.markets || 'both' }}
+
 jobs:
+  # 定期実行のときだけ動く。公開中のページの株価がもう新しければ run に no を入れる（読めなかったときは空のままで、取り直す）
+  needed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        run: echo "run=$(python3 -m screener.slots "$MARKETS")" >> "$GITHUB_OUTPUT"
+
   update:
+    needs: needed
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'no' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60  # 日本株の更新では、株探の決算速報も読む（数百ページを1秒おき）
     steps:
@@ -49,8 +68,6 @@ jobs:
       - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}
         run: pip install -r requirements.txt
       - if: ${{ !(inputs.reuse_data || github.event_name == 'push') }}
-        env:
-          MARKETS: ${{ github.event.schedule == '0 22 * * 1-5' && 'us' || github.event.schedule == '30 7 * * 1-5' && 'jp' || inputs.markets || 'both' }}
         run: python -u -m screener.gallery --out site/index.html --markets "$MARKETS"   # -u: 進み具合をその場でログに出す
       - if: ${{ inputs.reuse_data || github.event_name == 'push' }}
         run: python -m screener.retemplate --out site/index.html

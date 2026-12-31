@@ -18,13 +18,8 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from . import earnings, news, published
+from .slots import JST, SLOTS, built, last_slot
 
-JST = timezone(timedelta(hours=9))
-# 更新の予定（日本時間）。曜日（月曜が0）、この時刻より後に作られていれば動いたとみなす、この時刻を過ぎたら点検する
-SLOTS = {
-    "us": ("米国株の更新", {1, 2, 3, 4, 5}, (6, 30), (7, 45)),
-    "jp": ("日本株の更新", {0, 1, 2, 3, 4}, (16, 0), (17, 10)),
-}
 NEWS_HOURS = 24        # ニュースがこの時間より古ければ止まったとみなす（GitHub の遅れで、ふだんは4〜8時間、長いと21時間あいた）
 MARKET_DAYS = 4        # 売買代金の日付がこの日数より前なら古い（祝日と週末が続いても届かない日数）
 HEADLINE_DAYS = 10     # 株探の決算の見出しが、この日数ひとつも増えていなければ、読めていないとみなす（年末年始より長く）
@@ -39,15 +34,6 @@ def when(t):
     return f"{t.astimezone(JST):%-m/%-d %H:%M}"
 
 
-def last_slot(key, now):
-    """予定 key の、もう終わっているはずの直近の回が、いつより後に動いたはずか"""
-    _, weekdays, since, due = SLOTS[key]
-    for back in range(8):
-        day = now - timedelta(days=back)
-        if day.weekday() in weekdays and now >= day.replace(hour=due[0], minute=due[1], second=0, microsecond=0):
-            return day.replace(hour=since[0], minute=since[1], second=0, microsecond=0)
-
-
 def _iso(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
@@ -60,12 +46,11 @@ def _json(path):
 
 def check_ran(data, saved, now):
     """株価と決算が、予定の時刻のあとに動いたか"""
-    built = {m: datetime.strptime(data[m]["built"], "%Y%m%d%H%M").replace(tzinfo=timezone.utc) for m in ("jp", "us")}
-    out = [f"{SLOTS[key][0]}が止まっています（最後は {when(t)}）" for key, t in built.items() if t < last_slot(key, now)]
+    out = [f"{SLOTS[key][0]}が止まっています（最後は {when(t)}）" for key, t in built(data).items() if t < last_slot(key, now, finished=True)]
     # 決算の取り込みは、新しい見出しが無い日は earnings.json を変えない。祝日や年末年始がそうなので、
     # 東証が開いた直近の日（売買代金の日付）の夕方より後に変わったかを見る
     read = datetime.strptime(saved["updated"], "%Y-%m-%d %H:%M").replace(tzinfo=JST)
-    if read < min(last_slot("jp", now), datetime.strptime(data["jp"]["rank"]["date"], "%Y/%m/%d").replace(hour=16, tzinfo=JST)):
+    if read < min(last_slot("jp", now, finished=True), datetime.strptime(data["jp"]["rank"]["date"], "%Y/%m/%d").replace(hour=16, tzinfo=JST)):
         out.append(f"決算の取り込みが止まっているようです（最後は {when(read)}）")
     return out
 
