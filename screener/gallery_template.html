@@ -194,8 +194,20 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .star[aria-pressed="true"] { color: var(--star); }
 .card .gone { margin: 8px 0 4px; color: var(--muted); font-size: 0.75rem; }
-/* ニュースタブ: 持ち株・注目の銘柄ごとの箱と、経済ニュースの一覧 */
-#news { display: flex; flex-direction: column; gap: 14px; }
+/* ニュースタブ: 経済ニュースと、持ち株のテーマ。広い画面では左右に並べ、まん中の線（#newsbar）をドラッグすると幅が変わる */
+#news, #news > section { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#newsbar { display: none; }
+@media (min-width: 900px) {
+  #news.two { display: grid; grid-template-columns: minmax(0, calc(var(--news-left, 50%) - 14px)) 28px minmax(0, 1fr); gap: 0; }
+  #newsbar { display: block; position: relative; cursor: col-resize; touch-action: none; }
+  #newsbar::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; background: var(--line); }
+  /* つまみは、スクロールしても画面のまん中あたりに見えるようにする */
+  #newsbar::after { content: ""; position: sticky; top: calc(50vh - 24px); display: block; width: 6px; height: 48px; margin: 0 auto; border-radius: 3px; background: var(--muted); }
+  #newsbar:hover::before, #newsbar:hover::after, #newsbar:focus-visible::before, #newsbar:focus-visible::after,
+  #news.sizing #newsbar::before, #news.sizing #newsbar::after { background: var(--accent); }
+  #newsbar:focus-visible { outline: none; }
+  #news.sizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }
+}
 #news h2 { margin: 6px 0 0; font-size: 0.9375rem; }
 .newsbox { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
 .newsbox > .nh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
@@ -1017,12 +1029,56 @@ const newsItem = (it, mine) => {
 // 銘柄名から、見出しに出てきそうな短い名前を作る（株式会社・Inc. などを外す）
 const shortName = (name) => String(name || "").replace(/株式会社|ホールディングス|グループ|\(株\)|（株）/g, "")
   .replace(/[,.]/g, " ").replace(/\b(Inc|Corp|Corporation|Co|Company|Ltd|plc|Holdings?|Group|Class [A-Z])\b/g, "").trim();
+// 広い画面のまん中の線の位置（左の幅の%）。ドラッグで動かし（矢印キーでも動く）、続けて2回押すとまん中に戻る。この端末に残す
+const SPLIT_KEY = "peregraph-news-split";
+const newsBox = document.getElementById("news");
+let split = 50, sizing = null, lastTap = 0;
+function setSplit(percent, save) {
+  split = Math.min(75, Math.max(25, percent));
+  newsBox.style.setProperty("--news-left", `${split}%`);
+  const bar = document.getElementById("newsbar");
+  if (bar) bar.setAttribute("aria-valuenow", String(Math.round(split)));
+  if (save) try { localStorage.setItem(SPLIT_KEY, split.toFixed(1)); } catch {}
+}
+try { setSplit(Number(localStorage.getItem(SPLIT_KEY)) || 50); } catch {}
+// 動かしている途中に一覧が描き直されても続くよう、線ではなく外側の箱で受ける
+newsBox.addEventListener("pointerdown", (e) => {
+  const bar = e.target.closest("#newsbar");
+  if (!bar || e.button > 0) return;
+  e.preventDefault();
+  const r = bar.getBoundingClientRect();
+  sizing = { id: e.pointerId, x: e.clientX, off: e.clientX - r.left - r.width / 2, moved: false };
+  newsBox.setPointerCapture(e.pointerId);
+  newsBox.classList.add("sizing");
+});
+newsBox.addEventListener("pointermove", (e) => {
+  if (!sizing || e.pointerId !== sizing.id || (!sizing.moved && Math.abs(e.clientX - sizing.x) < 3)) return;
+  sizing.moved = true;
+  const r = newsBox.getBoundingClientRect();
+  setSplit((e.clientX - sizing.off - r.left) / r.width * 100);
+});
+const endSizing = (e) => {
+  if (!sizing || e.pointerId !== sizing.id) return;
+  const { moved } = sizing;
+  sizing = null;
+  newsBox.classList.remove("sizing");
+  if (moved) { setSplit(split, true); return; }
+  if (e.timeStamp - lastTap < 400) setSplit(50, true);
+  lastTap = e.timeStamp;
+};
+newsBox.addEventListener("pointerup", endSizing);
+newsBox.addEventListener("pointercancel", endSizing);
+newsBox.addEventListener("keydown", (e) => {
+  const step = { ArrowLeft: -2, ArrowRight: 2 }[e.key];
+  if (!step || e.target.id !== "newsbar") return;
+  e.preventDefault();
+  setSplit(split + step, true);
+});
 function renderNews() {
   loadNews();
-  const box = document.getElementById("news");
+  const box = newsBox;
   const mine = newsState.mine || {}, stocks = mine.stocks || {};
-  let html = "";
-  html += "<h2>経済ニュース（大事な順）</h2>";
+  let html = "<section><h2>経済ニュース（大事な順）</h2>";
   const general = newsState.general;
   if (!general) html += `<p class="empty">読み込み中…</p>`;
   else if (!(general.items || []).length) html += `<p class="empty">経済ニュースを、いま読めていません。</p>`;
@@ -1032,17 +1088,20 @@ function renderNews() {
     html += `<div class="newsbox"><ul class="news">${general.items.map((it) => newsItem(it, names.some((n) => it.t.includes(n)))).join("")}</ul></div>`;
     if (general.updated) html += `<p class="listhead">${agoText(general.updated)}に更新${names.length ? "・黄色の線は持ち株・注目の銘柄が出てくるニュース" : ""}</p>`;
   }
+  html += "</section>";
   // 持ち株のテーマ（持ち株の業種の業界ニュース）
   const themes = (cloudUser && newsState.mine && newsState.mine.themes) || [];
+  box.classList.toggle("two", themes.length > 0);
   if (themes.length) {
-    html += "<h2>持ち株のテーマ</h2>";
+    html += `<div id="newsbar" role="separator" aria-orientation="vertical" aria-label="左右の幅" aria-valuemin="25" aria-valuemax="75" aria-valuenow="${Math.round(split)}" tabindex="0" title="ドラッグで左右の幅を変える（続けて2回押すとまん中に戻る）"></div>`;
+    html += "<section><h2>持ち株のテーマ</h2>";
     html += themes.map((th) => {
       const items = th.items || [], { shown, rest } = splitShown(items);
       const list = items.length ? `<ul class="news">${shown.map((it) => newsItem(it)).join("")}</ul>`
         + (rest.length ? `<details><summary>あと${rest.length}本</summary><ul class="news">${rest.map((it) => newsItem(it)).join("")}</ul></details>` : "")
         : `<p class="empty">今日のニュースはまだありません。</p>`;
       return `<div class="newsbox"><div class="nh"><span class="tn">${esc(th.name)}</span></div>${list}</div>`;
-    }).join("");
+    }).join("") + "</section>";
   }
   // 開いていた「あと○本」は、描き直しても開いたままにする
   const open = [...box.querySelectorAll("details")].map((d) => d.open);
