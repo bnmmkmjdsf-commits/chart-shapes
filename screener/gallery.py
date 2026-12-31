@@ -79,8 +79,10 @@ INFO = {"jp": _jp_info, "us": _us_info}
 # 指数と主な指標（コード: (Yahoo の記号, 名前, 業種)）。先頭はその市場の全体を表す指数（★注目の比べる用）。
 # 指標タブに並べ、銘柄と同じようにチャートのファイルも作る。コードは本物の銘柄（CL はコルゲートなど）と重ならないものにする。
 # 日経平均先物は CME のもの（夜も動くので、朝の米国株の更新で取ると東証が開く前の目安になる）
+# グロース250 は Yahoo に無いので、東証のサイトから取る（_fill_growth）。GROWTH はその列の名前
+GROWTH = "GROWTH250"
 INDEXES = {
-    "jp": {"N225": ("^N225", "日経平均", "指数"),
+    "jp": {"N225": ("^N225", "日経平均", "指数"), "GRT250": (GROWTH, "グロース250", "指数"),
            "USDJPY": ("JPY=X", "ドル円", "為替"), "EURJPY": ("EURJPY=X", "ユーロ円", "為替")},
     "us": {"NDX": ("^NDX", "ナスダック100", "指数"), "SPX": ("^GSPC", "S&P500", "指数"),
            "NKFUT": ("NKD=F", "日経平均先物（CME）", "指数"), "US10Y": ("^TNX", "米国10年債の利回り", "金利"),
@@ -109,18 +111,20 @@ def _permille(ratio):
     return [None if not np.isfinite(v) else int(round(v * 1000)) for v in ratio]
 
 
-def _fx_open(bars):
-    """為替（記号が =X で終わるもの）の日足の始値を、前の日の終値にする。
-    Yahoo の為替の日足は始値が終値とほぼ同じ値で来るので、そのままだと毎日が横線の足になり、陽線・陰線の色も合わない。
-    為替は24時間動くので、前の日の終値から始まったとみなす。高値・安値は始値を含むように広げる"""
-    fx = [symbol for symbol in bars["close"].columns if str(symbol).endswith("=X")]
-    if not fx:
-        return
-    prev = bars["close"][fx].shift(1)
-    opened = prev.where(prev.notna(), bars["open"][fx])
-    bars["open"][fx] = opened
-    bars["high"][fx] = bars["high"][fx].where(bars["high"][fx] >= opened, opened)
-    bars["low"][fx] = bars["low"][fx].where(bars["low"][fx] <= opened, opened)
+def _fill_open(bars):
+    """為替・先物・ビットコインの日足の始値を、前の日の終値から作る。どれもほぼ1日じゅう動くので、前の日の終値から始まったとみなす。
+
+    ・為替（記号が =X で終わるもの）は毎日。Yahoo の始値が終値とほぼ同じ値で来るので、そのままだと毎日が横線の足になり、
+      陽線・陰線の色も合わない
+    ・ほかは始値が空の足だけ。先物は、取引中の日の始値・高値・安値が無いことがある（2026/12/31）
+    高値・安値は、始値と終値を含むように広げる
+    """
+    close, before = bars["close"], bars["close"].ffill().shift(1)
+    fx = [str(symbol).endswith("=X") for symbol in close.columns]
+    opened = before.where((bars["open"].isna() | fx) & before.notna(), bars["open"]).where(close.notna())
+    bars["open"] = opened
+    bars["high"] = np.fmax(bars["high"], np.fmax(opened, close)).where(close.notna())
+    bars["low"] = np.fmin(bars["low"], np.fmin(opened, close)).where(close.notna())
 
 
 def _fill_live_close(bars, price):
@@ -162,6 +166,44 @@ def _fill_index_bar(bars, symbols, log):
                 bars[key].at[last, symbol] = float(choose(day))
         close = bars["close"].at[last, symbol]
         log(f"  {symbol}: {last:%m/%d} の終値が空" + ("で、1時間足にもありません" if pd.isna(close) else f"なので、1時間足から {close} を入れました"))
+
+
+# グロース250の足をためておくファイル（ページと同じ場所に置く）と、残す日数（チャートの120本と75日線に足りる長さ）。
+# 公開中のページに無いときは、リポジトリの同じ名前のファイル（株探から写した 2026/12/30 までの300日ぶん）から始める
+GROWTH_FILE = "growth250.json"
+GROWTH_START = Path(__file__).with_name(GROWTH_FILE)
+GROWTH_DAYS = 300
+
+
+def _fill_growth(bars, path, log):
+    """グロース250の足を bars に足す。
+
+    東証のサイトに出るのは直近の1日だけなので、日ごとの足 {日付: [始値, 高値, 安値, 終値]} を path にためていく。
+    読めなかった日は、ためてある分だけで作る（次に読めたとき、抜けた日は前の日の終値で埋まる）
+    """
+    close = bars["close"]
+    days = json.loads((path if path.exists() else GROWTH_START).read_text(encoding="utf-8"))
+    try:
+        day, bar, before = jpx.growth250()
+        trading = close.index[close.notna().mean(axis=1) > 0.5]  # 東証が開いた日（一部の銘柄だけの行は数えない）
+        if day not in trading:
+            raise ValueError(f"{day:%m/%d} は、ほかの株の足がまだありません")
+        # 前の日の足が無いか、取引中の値のままなら、終値を合わせる（前日比と平均線がずれないように）
+        last = f"{trading[trading < day][-1]:%Y-%m-%d}"
+        o, h, l, _ = days.get(last, [before] * 4)
+        days[last] = [o, max(h, before), min(l, before), before]
+        days[f"{day:%Y-%m-%d}"] = bar
+    except Exception as error:  # 取れなくても、株のほうは作る
+        log(f"グロース250の新しい値が取れませんでした（{error}）")
+    days = dict(sorted(days.items())[-GROWTH_DAYS:])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(days, separators=(",", ":")), encoding="utf-8")
+    table = pd.DataFrame.from_dict(days, orient="index", columns=["open", "high", "low", "close"], dtype=float)
+    table.index = pd.to_datetime(table.index)
+    for key in table:
+        bars[key][GROWTH] = table[key].reindex(close.index)
+    bars["volume"][GROWTH] = np.nan
+    log(f"グロース250: {len(days)} 日ぶん（最後は {max(days)}）")
 
 
 # 市場ごとの時間帯と大引けの時刻
@@ -301,18 +343,20 @@ def _build(market, log, site):
     wide = info.index[(info["market_cap"] >= HOLD_MIN_MARKET_CAP[market]) & info["price"].notna()].tolist()
     # 指数は時価総額も株価も無いので、決め打ちで入れる。為替・先物・暗号資産は土日や祝日にも足があり、
     # 株と同じ表に入れると株の空の日ができてしまうので、別に取る（extra）
-    indexes = [symbol for symbol, _, _ in INDEXES[market].values()]
+    indexes = [symbol for symbol, _, _ in INDEXES[market].values() if symbol != GROWTH]
     off_hours = [symbol for symbol in indexes if "=" in symbol or symbol.endswith("-USD")]
     wide += [symbol for symbol in indexes if symbol not in off_hours]
     log(f"{market}: 株価を取るのは {len(wide):,} 銘柄。日足を取得中...")
     daily = prices.fetch_bars(wide, "1d", "2y", "日足", log)  # ☆を付けてからの値動きにも使うので2年取る
     _fill_live_close(daily, info["price"])
     _fill_index_bar(daily, [symbol for symbol in indexes if symbol not in off_hours], log)
+    if market == "jp":
+        _fill_growth(daily, site / GROWTH_FILE, log)
     extra_daily = None
     if off_hours:
         try:
             extra_daily = prices.fetch_bars(off_hours, "1d", "2y", "為替など", log)
-            _fx_open(extra_daily)
+            _fill_open(extra_daily)
         except Exception as error:  # 取れなくても、株のほうは作る
             log(f"{market}: 為替などが取れませんでした（{error}）")
     count = _stock_files(info, {"d": daily}, site / STOCK_DIR / market, {"d": extra_daily} if extra_daily else None)
@@ -320,10 +364,11 @@ def _build(market, log, site):
     _write_trend(info, daily, site / STOCK_DIR / market, market, log)
     # cross は持ち株と注目のカードの札、prices は今の株価（☆を付けてからの値動きと、持ち株に足すコードの確かめに使う）
     # built は株価を取り直した時刻。ページは銘柄ごとのファイルをこの値つきで読み、前に読んだ古いファイルを使い回さない
-    extra_quotes = _quotes(market, extra_daily) if extra_daily else {}
+    quotes = {**_quotes(market, daily), **(_quotes(market, extra_daily) if extra_daily else {})}
     result = {"cross": {**_crosses(info, daily, market), **(_crosses(info, extra_daily, market) if extra_daily else {})},
-              "prices": {**_prices(info, daily), **{code: round(q[0], 4) for code, q in extra_quotes.items()}},
-              "quotes": {**_quotes(market, daily), **extra_quotes},
+              # 為替などと、今日の値が取れなかった指数の値は、quotes のもの
+              "prices": {**{code: round(q[0], 4) for code, q in quotes.items()}, **_prices(info, daily)},
+              "quotes": quotes,
               "built": pd.Timestamp.now(tz="UTC").strftime("%Y%m%d%H%M")}
     if market == "jp":
         # 日本株の業績タブ（株探の決算速報で、好決算と、良くなった決算（改善）のあと株価が上がった銘柄）

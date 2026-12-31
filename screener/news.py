@@ -281,7 +281,7 @@ def _buzz_names():
     out = []
     for market in ("jp", "us"):
         for code, name in _all_names(market).items():
-            if code in ("N225", "NDX"):
+            if code in ("N225", "NDX", "GRT250"):
                 continue
             aliases = ALIASES[market].get(code, [])
             if market == "jp":

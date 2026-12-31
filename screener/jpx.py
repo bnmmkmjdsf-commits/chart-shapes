@@ -1,5 +1,6 @@
-"""JPX（日本取引所グループ）の東証上場銘柄一覧から、日本語の銘柄名・市場区分・業種を取る"""
+"""JPX（日本取引所グループ）のサイトから、東証上場銘柄の一覧（日本語の銘柄名・市場区分・業種）と、グロース250の値を取る"""
 import io
+import json
 import re
 import unicodedata
 
@@ -8,6 +9,8 @@ import requests
 
 BASE_URL = "https://www.jpx.co.jp"
 PAGE_URL = BASE_URL + "/markets/statistics-equities/misc/01.html"
+# 「リアルタイム株価指数値一覧」のページが読んでいるファイル（.txt が値、.time.txt が更新の時刻。1分おきで、大引けのあとはその日の確かな値）
+INDEX_URL = BASE_URL + "/market/indices/indices_stock_price3"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; us-screener personal-research)"}
 
 
@@ -33,3 +36,15 @@ def listing():
         "market": df["market"],
         "sector": df["33業種区分"],
     })
+
+
+def growth250():
+    """東証グロース市場250指数の、直近の1日。(日付, [始値, 高値, 安値, 終値], 前の取引日の終値) を返す"""
+    stamp, table = (requests.get(INDEX_URL + tail, headers=HEADERS, timeout=60) for tail in (".time.txt", ".txt"))
+    stamp.raise_for_status()
+    table.raise_for_status()
+    row = json.loads(table.content.decode("utf-8-sig"))["MainStockIndex"]["TseGrowth250Index"]
+    # 寄り付く前などで値が「--」のときは、ここで ValueError になる
+    *bar, change = (float(row[key].replace(",", "")) for key in
+                    ("openingPrice", "highPrice", "lowPrice", "currentPrice", "previousDayComparison"))
+    return pd.Timestamp(stamp.text.strip()[:8]), bar, round(bar[3] - change, 2)

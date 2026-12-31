@@ -30,7 +30,7 @@ MARKET_DAYS = 4        # 売買代金の日付がこの日数より前なら古�
 HEADLINE_DAYS = 10     # 株探の決算の見出しが、この日数ひとつも増えていなければ、読めていないとみなす（年末年始より長く）
 MIN_STOCKS = {"jp": 3300, "us": 3100}  # チャートのある銘柄の数（2026年12月は 3,685 と 3,491）。急に減ったら取り損ねている
 # 中身を確かめる見本（チャートの最後の値が、ページの今の値段と合うか）
-SAMPLES = {"jp": {"N225": "日経平均", "USDJPY": "ドル円", "7203": "トヨタ"},
+SAMPLES = {"jp": {"N225": "日経平均", "GRT250": "グロース250", "USDJPY": "ドル円", "7203": "トヨタ"},
            "us": {"SPX": "S&P500", "BTCUSD": "ビットコイン", "NVDA": "NVIDIA"}}
 MARKET = {"jp": "日本株", "us": "米国株"}
 
@@ -111,6 +111,10 @@ def check_contents(data, saved, now):
                 out.append(f"{name}の最新の値が抜けています")
             elif abs(closes[-1] / price - 1) > 0.02:
                 out.append(f"{name}のチャートと値段が合っていません")
+    # グロース250だけは東証のサイトから毎日ためているので、株の日付に追いついているかも見る
+    growth = max(_json("growth250.json")).replace("-", "/")
+    if growth < data["jp"]["rank"]["date"]:
+        out.append(f"グロース250が古いままです（最後は {growth}）")
     heads = [m.group(1) for m in (re.match(r"k(\d{8})", i) for i in saved.get("seen", [])) if m]
     newest = datetime.strptime(max(heads), "%Y%m%d").replace(tzinfo=JST) if heads else None
     if newest is None or (now.date() - newest.date()).days > HEADLINE_DAYS:

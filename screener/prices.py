@@ -134,6 +134,8 @@ def align_bars(bars, interval):
             start = start - pd.to_timedelta(start.weekday, unit="D")
         elif interval == "1mo":
             start = start - pd.to_timedelta(start.day - 1, unit="D")
+        if key != "volume":  # 値の無い足を 0 で返すことがある。そのままだとチャートが 0 まで引き伸ばされるので、空にする
+            table = table.where(table > 0)
         aligned[key] = table.groupby(start).agg(BAR_AGG[key])
     return aligned
 
