@@ -25,6 +25,8 @@ from pathlib import Path
 
 import requests
 
+from .slots import JST
+
 PAGE_URL = "https://bnmmkmjdsf-commits.github.io/chart-shapes/"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; peregraph-news personal-research)"}
 # 経済ニュースの出どころ（名前, RSS の URL）。広く集めてから、信頼できる出どころに絞り、大事な話を上にする
@@ -92,7 +94,7 @@ def _date(text):
         except (TypeError, ValueError):
             return None
     if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone(timedelta(hours=9)))  # 時差の無い日付は日本時間とみなす
+        d = d.replace(tzinfo=JST)  # 時差の無い日付は日本時間とみなす
     return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -346,7 +348,7 @@ def buzz(pool, log):
         if found:
             hits[f"{market}:{code}"] = (market, code, name, found)
             variants_of[f"{market}:{code}"] = variants
-    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+    today = datetime.now(JST).strftime("%Y-%m-%d")
     days = {d: c for d, c in (old.get("days") or {}).items() if d != today}
     days = dict(sorted(days.items())[-BUZZ_DAYS:])
     days[today] = {k: len(v[3]) for k, v in hits.items()}
@@ -615,12 +617,11 @@ def stock_news(market, code, name, log):
 def _per_day(items):
     """日ごと（日本時間）の記事の本数 {"2026-12-29": 12}。同じ見出しは1回だけ数える（話題タブと同じ）。
     今日と、その前の BUZZ_DAYS 日ぶん。記事の無い日は0"""
-    jst = timezone(timedelta(hours=9))
-    today = datetime.now(jst)
+    today = datetime.now(JST)
     seen = {(today - timedelta(days=n)).strftime("%Y-%m-%d"): set() for n in range(BUZZ_DAYS + 1)}
     for it in items:
         if it["d"]:
-            day = datetime.fromisoformat(it["d"].replace("Z", "+00:00")).astimezone(jst).strftime("%Y-%m-%d")
+            day = datetime.fromisoformat(it["d"].replace("Z", "+00:00")).astimezone(JST).strftime("%Y-%m-%d")
             if day in seen:
                 seen[day].add(_title_key(it["t"]))
     return {d: len(t) for d, t in sorted(seen.items())}
@@ -643,21 +644,35 @@ def _about_next(days):
     return None
 
 
+@lru_cache(maxsize=None)
+def _filed_days():
+    """会社が東証に届け出た決算の予定日（jpx.earnings_days）。読めないときは空（1回の更新で何度も試さない）"""
+    try:
+        from . import jpx
+        return jpx.earnings_days()
+    except Exception as e:
+        print(f"  東証の決算の予定日が読めませんでした（{type(e).__name__}）", flush=True)
+        return {}
+
+
 def next_earnings(market, code, prev, log):
     """次の決算の手がかり。{"next": 予定日} か {"last": 前回の決算短信の日, "about": 次の見当の日（分からなければ None）}、と {"checked": 調べた日}。
-    1日1回だけ調べる（同じ日は前のものを使う）。予定日は Yahoo Finance、無ければ日本株は適時開示の決算短信の日"""
-    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+    1日1回だけ調べる（同じ日は前のものを使う）。予定日は、日本株は会社が東証に届け出た日、無ければ Yahoo Finance。
+    どちらにも無い日本株は、適時開示の決算短信の日から見当を付ける"""
+    today = datetime.now(JST).strftime("%Y-%m-%d")
     if prev and prev.get("checked") == today and ("last" not in prev or "about" in prev):
         return prev
-    out = {}
-    try:
-        import yfinance as yf
-        dates = (yf.Ticker(f"{code}.T" if market == "jp" else code).calendar or {}).get("Earnings Date") or []
-        coming = sorted(str(d) for d in dates if str(d) >= today)
-        if coming:
-            out = {"next": coming[0]}
-    except Exception as e:
-        log(f"  {code}: 決算の予定日が読めませんでした（{e}）")
+    filed = [d for d in _filed_days().get(code, ()) if d >= today] if market == "jp" else []
+    out = {"next": min(filed)} if filed else {}
+    if not out:
+        try:
+            import yfinance as yf
+            dates = (yf.Ticker(f"{code}.T" if market == "jp" else code).calendar or {}).get("Earnings Date") or []
+            coming = sorted(str(d) for d in dates if str(d) >= today)
+            if coming:
+                out = {"next": coming[0]}
+        except Exception as e:
+            log(f"  {code}: 決算の予定日が読めませんでした（{e}）")
     if not out and market == "jp" and code.isalnum() and len(code) == 4:
         try:
             res = _get(f"https://webapi.yanoshin.jp/webapi/tdnet/list/{urllib.parse.quote(code)}.json?limit=300")  # 開示の多い会社でも、前の年のぶんまで届くように
@@ -735,7 +750,9 @@ class Firestore:
 
 
 PUSH_DAYS = 2        # 通知するのは、この日数より新しい記事だけ（前から出ていた記事を、見つけ直しただけで知らせない）
-PUSH_MAX = 6         # 1人に1回の更新で送る通知の数（多いときは、残りを1つにまとめる）
+PUSH_MAX = 6         # 1人に1回の更新で送る、記事の通知の数（多いときは、残りを1つにまとめる）
+EVE_HOUR = 17        # 決算の前の日のお知らせは、この時刻（日本時間）を過ぎて最初の回に送る（ふだんは 20:13 の回）
+KIND = {"hold": "持ち株", "fav": "注目"}
 
 
 def new_items(before, items, names):
@@ -761,12 +778,9 @@ def new_items(before, items, names):
     return out
 
 
-def push_news(store, uid, doc, prev, stocks, log):
-    """持ち株・注目の銘柄に、前の回から新しく出た記事・適時開示があれば、その人の端末に通知する。
-    銘柄ごとに1つの通知（開示を先に、いちばん新しい見出しを本文に）。初めて集めた銘柄は、前と比べられないので知らせない"""
-    tokens = [t for t in (doc.get("push") or []) if isinstance(t, str) and t]
-    if not tokens:
-        return
+def news_notes(prev, stocks):
+    """持ち株・注目の銘柄に、前の回から新しく出た記事・適時開示の通知 [(見出し, 本文)]。
+    銘柄ごとに1つ（開示を先に、いちばん新しい見出しを本文に）。初めて集めた銘柄は、前と比べられないので知らせない"""
     notes = []
     for key, now in stocks.items():
         before = (prev.get("stocks") or {}).get(key)
@@ -780,15 +794,47 @@ def push_news(store, uid, doc, prev, stocks, log):
         fresh = sorted(fresh, key=lambda it: it.get("d") or "", reverse=True)
         fresh.sort(key=lambda it: it.get("k") != "開示")  # 開示を先に（その中では新しい順）
         top = fresh[0]
-        label = "持ち株" if now.get("kind") == "hold" else "注目"
-        title = f"{now.get('name') or code}（{code}）・{label}"
+        title = f"{now.get('name') or code}（{code}）・{KIND.get(now.get('kind'), '注目')}"
         body = ("【開示】" if top.get("k") == "開示" else "") + top["t"] + (f"（ほか{len(fresh) - 1}本）" if len(fresh) > 1 else "")
         notes.append((title, body))
-    if not notes:
-        return
     if len(notes) > PUSH_MAX:
         rest = notes[PUSH_MAX - 1:]
         notes = notes[:PUSH_MAX - 1] + [(f"ほか{len(rest)}銘柄に新しい記事", "、".join(t.split("（")[0] for t, _ in rest))]
+    return notes
+
+
+def eve_notes(prev, stocks, started):
+    """持ち株・注目の銘柄の決算が、次の平日までにあるときの通知 [(見出し, 本文)]。1日ぶんを1つにまとめる。
+    平日の夜（EVE_HOUR 時を過ぎて最初の回）にだけ出し、月曜の決算は金曜の夜に知らせる。
+    started はこの回が始まった時刻（ニュースの updated と同じもの。前の回が今夜のうちなら、もう知らせてある）"""
+    now = started.astimezone(JST)
+    evening = now.replace(hour=EVE_HOUR, minute=0, second=0, microsecond=0)
+    if now.weekday() >= 5 or now < evening:
+        return []
+    if prev.get("updated") and datetime.fromisoformat(prev["updated"].replace("Z", "+00:00")) >= evening:
+        return []
+    today, until = str(now.date()), str(now.date() + timedelta(days=3 if now.weekday() == 4 else 1))
+    days = {}
+    for key, s in stocks.items():
+        earn = s.get("earn") or {}
+        day = earn.get("next") or earn.get("about")  # about は、前の年の同じ時期の日にちから付けた見当
+        if day and today < day <= until:
+            name = (s.get("name") or key.split(":", 1)[1]) + ("" if earn.get("next") else "（見込み）")
+            days.setdefault(day, {}).setdefault(KIND.get(s.get("kind"), "注目"), []).append(name)
+    notes = []
+    for day, kinds in sorted(days.items()):
+        d = datetime.strptime(day, "%Y-%m-%d").date()
+        when = "あす" if d == now.date() + timedelta(days=1) else f"{'月火水木金土日'[d.weekday()]}曜"
+        notes.append((f"{when}（{d.month}/{d.day}）は決算の予定",
+                      "\n".join(f"{kind}: {'、'.join(kinds[kind])}" for kind in KIND.values() if kind in kinds)))
+    return notes
+
+
+def push(store, uid, doc, notes, log):
+    """通知 [(見出し, 本文)] を、その人の全部の端末に送る。使われなくなった宛先は消す"""
+    tokens = [t for t in (doc.get("push") or []) if isinstance(t, str) and t]
+    if not tokens or not notes:
+        return
     alive = list(tokens)
     for title, body in notes:
         for token in list(alive):
@@ -849,7 +895,8 @@ def main():
         log(f"  {code} {name} | 日ごとの本数 {days}")
         for it in items or []:
             log(f"  {code} {name} | {it['d']} | {it['s']} | {it['t']}")
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    started = datetime.now(timezone.utc)
+    now = started.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     log("経済ニュースを集めています...")
     general, pool = general_news(log)
@@ -910,7 +957,7 @@ def main():
             themes.append({"name": label, "items": theme_cache[label]})
         store.write_news(uid, {"updated": now, "stocks": stocks, "themes": themes})
         try:
-            push_news(store, uid, doc, prev, stocks, log)
+            push(store, uid, doc, news_notes(prev, stocks) + eve_notes(prev, stocks, started), log)
         except Exception as e:  # 通知が送れなくても、ニュースは書けている
             log(f"  通知でつまずきました（{type(e).__name__}）")
     log(f"持ち株・注目のニュースを書きました（{len(cache)} 銘柄・記事 {sum(len(c['items']) for c in cache.values())} 本、"

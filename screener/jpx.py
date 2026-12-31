@@ -1,4 +1,4 @@
-"""JPX（日本取引所グループ）のサイトから、東証上場銘柄の一覧（日本語の銘柄名・市場区分・業種）と、グロース250の値を取る"""
+"""JPX（日本取引所グループ）のサイトから、東証上場銘柄の一覧（日本語の銘柄名・市場区分・業種）・グロース250の値・決算の予定日を取る"""
 import io
 import json
 import re
@@ -11,6 +11,8 @@ BASE_URL = "https://www.jpx.co.jp"
 PAGE_URL = BASE_URL + "/markets/statistics-equities/misc/01.html"
 # 「リアルタイム株価指数値一覧」のページが読んでいるファイル（.txt が値、.time.txt が更新の時刻。1分おきで、大引けのあとはその日の確かな値）
 INDEX_URL = BASE_URL + "/market/indices/indices_stock_price3"
+# 「決算発表予定日」のページ。会社が東証に届け出た予定日の表（Excel）が、四半期末の月ごとに、翌月の上旬に載る
+EARNINGS_URL = BASE_URL + "/listing/event-schedules/financial-announcement/index.html"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; us-screener personal-research)"}
 
 
@@ -48,3 +50,23 @@ def growth250():
     *bar, change = (float(row[key].replace(",", "")) for key in
                     ("openingPrice", "highPrice", "lowPrice", "currentPrice", "previousDayComparison"))
     return pd.Timestamp(stamp.text.strip()[:8]), bar, round(bar[3] - change, 2)
+
+
+def earnings_days():
+    """会社が東証に届け出た決算の予定日 {コード: {"2027-02-03", …}}。過ぎた日も入っている"""
+    page = requests.get(EARNINGS_URL, headers=HEADERS, timeout=30)
+    page.raise_for_status()
+    days = {}
+    for link in sorted(set(re.findall(r'href="([^"]+\.xlsx?)"', page.text))):
+        res = requests.get(BASE_URL + link, headers=HEADERS, timeout=30)
+        res.raise_for_status()
+        rows = pd.read_excel(io.BytesIO(res.content), header=None, dtype=str).fillna("").to_numpy().tolist()
+        date = code = None  # 見出しの行から、予定日とコードの列を探す
+        for row in rows:
+            if date is None:
+                starts = lambda word: next((i for i, cell in enumerate(row) if cell.startswith(word)), None)
+                if starts("決算発表予定日") is not None and starts("コード") is not None:
+                    date, code = starts("決算発表予定日"), starts("コード")
+            elif re.fullmatch(r"\d{4}-\d\d-\d\d.*", row[date]):  # 「未定」などは飛ばす
+                days.setdefault(row[code].strip(), set()).add(row[date][:10])
+    return days

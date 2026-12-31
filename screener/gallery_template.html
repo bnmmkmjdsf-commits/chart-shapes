@@ -1311,7 +1311,7 @@ document.querySelector("main").addEventListener("click", (e) => {
   const clip = e.target.closest(".clip");
   if (clip) toggleClip(clip.dataset.clip);
 });
-// スマホへの通知。持ち株・注目の銘柄に新しい記事や適時開示が出たら、ロック画面に通知する（送るのは screener/news.py）。
+// スマホへの通知。持ち株・注目の銘柄に新しい記事や適時開示が出たときと、決算の前の日の夜に、ロック画面に通知する（送るのは screener/news.py）。
 // 端末ごとに「通知を受け取る」を押すと、その端末の宛先（Firebase Cloud Messaging のトークン）を users/{id} の push に足す。
 // iPhone は、Safari で開いたページには通知できないので、「ホーム画面に追加」してそこから開いたときだけ使える
 const PUSH_KEY = "peregraph-push";
@@ -1329,10 +1329,10 @@ function renderPush(loading) {
   btn.textContent = pushBusy ? "設定中…" : on ? "通知を止める（この端末）" : "この端末に通知を受け取る";
   btn.disabled = pushBusy;
   document.getElementById("pushnote").textContent = pushNote || (on
-    ? "通知はオンです。持ち株・注目の銘柄に新しい記事や適時開示が出たら、ニュースの更新のとき（平日は8・12・17・20時ごろ）に知らせます。"
+    ? "通知はオンです。持ち株・注目の新しい記事・適時開示（平日は8・12・17・20時ごろ）と、決算の前の日の夜に知らせます。"
     : !pushSupported() && isIos() && !isStandalone()
       ? "iPhone で通知を受け取るには、Safari の共有ボタン →「ホーム画面に追加」で追加し、ホーム画面のアイコンから開いて、ここを押してください。"
-      : "持ち株・注目の銘柄に新しい記事や適時開示が出たら、ロック画面に通知します。");
+      : "持ち株・注目の新しい記事・適時開示と、決算の前の日に、ロック画面に通知します。");
 }
 async function pushRegistration() {
   const url = `sw.js?c=${encodeURIComponent(JSON.stringify(FIREBASE_CONFIG))}`;
@@ -1370,7 +1370,7 @@ async function togglePush() {
         await c.S.setDoc(ref, { push: c.S.arrayUnion(token) }, { merge: true });
         if (old && old !== token) await c.S.setDoc(ref, { push: c.S.arrayRemove(old) }, { merge: true });
         try { localStorage.setItem(PUSH_KEY, token); } catch {}
-        pushNote = "通知をオンにしました。新しい記事や適時開示が出たら、ニュースの更新のとき（平日は8・12・17・20時ごろ）に知らせます。";
+        pushNote = "通知をオンにしました。新しい記事・適時開示（平日は8・12・17・20時ごろ）と、決算の前の日の夜に知らせます。";
       }
     }
   } catch (error) {
