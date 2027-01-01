@@ -591,14 +591,15 @@ def _sns(item):
 
 
 def stock_news(market, code, name, log, before=()):
-    """1銘柄のニュースと、日ごとの記事の本数。(記事, {日付: 本数}) を返す。読めなかったら (None, None)。
-    before は前の回の記事。開示だけが読めなかったときは、前の開示を残す（消えると、次の回にまた新しい開示として知らせてしまう）。
+    """1銘柄のニュースと、日ごとの記事の本数。(記事, {日付: 本数}) を返す。
+    before は前の回の記事。Google ニュースと適時開示は別々のサイトなので、読めなかった方だけ前のものを残す
+    （開示が消えると、次の回にまた新しい開示として知らせてしまう）。ニュースが読めなかったときの本数は None。
     Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
     見出しにその銘柄の呼び名か略称がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる。
     略称（ＥＤＰ など）は検索の言葉には足さない（正式な名前で見つかった記事の見出しを見るときだけ使う。別のものに当たらないように）"""
     variants = name_variants(market, code, name)
     query = "(" + " OR ".join(f'"{v}"' for v in variants if v != code or market == "us") + ")"
-    items = []
+    items, days = [], None
     try:
         items += _google_news(query)
         if market == "us" and len([it for it in items if _in_title(it["t"], variants)]) < 3:
@@ -606,16 +607,19 @@ def stock_news(market, code, name, log, before=()):
             items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
         log(f"  {code}: ニュースが読めませんでした [{_why(e)}]（{e}）")
-        return None, None  # 前のものを残す
+        items = None
     variants = variants + short_name(market, code)
-    try:
-        others = other_names(market, code, name, variants)
-    except Exception as e:  # 全銘柄の名前が読めなくても、ニュースは出す
-        log(f"  名前の似た会社を調べられませんでした（{type(e).__name__}）")
-        others = []
-    items = [it for it in items if _in_title(it["t"], variants, others) and _not_clash(market, code, it["t"])
-             and not SPORTS.search(it["t"]) and not QUOTE_PAGE.search(it["t"]) and not _sns(it)]
-    days = _per_day(items)
+    if items is None:
+        items = [it for it in before if it.get("k") != "開示"]
+    else:
+        try:
+            others = other_names(market, code, name, variants)
+        except Exception as e:  # 全銘柄の名前が読めなくても、ニュースは出す
+            log(f"  名前の似た会社を調べられませんでした（{type(e).__name__}）")
+            others = []
+        items = [it for it in items if _in_title(it["t"], variants, others) and _not_clash(market, code, it["t"])
+                 and not SPORTS.search(it["t"]) and not QUOTE_PAGE.search(it["t"]) and not _sns(it)]
+        days = _per_day(items)
     if market == "jp" and code.isalnum() and len(code) == 4:
         time.sleep(WAIT)
         try:
@@ -946,8 +950,6 @@ def main():
                 time.sleep(WAIT)
                 before = (prev.get("stocks") or {}).get(f"{market}:{code}") or {}
                 got, days = stock_news(market, code, name, quiet, before.get("items") or [])
-                if got is None:
-                    got = before.get("items") or []
                 days = _merge_days(days, before.get("days"))
                 earn = next_earnings(market, code, before.get("earn"), quiet)
                 cache[(market, code)] = {"name": name, "sector": sector, "items": got, **({"days": days} if days else {}), **({"earn": earn} if earn else {})}
