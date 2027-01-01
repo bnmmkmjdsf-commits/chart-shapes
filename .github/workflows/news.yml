@@ -2,7 +2,7 @@ name: ニュースを更新
 
 on:
   schedule:
-    - cron: "17 * * * *"   # 予備と土日用（毎時17分。何時間も抜けることがあるので、平日はふだん Claude の定期タスクが1日4回動かす）
+    - cron: "17 * * * *"   # 予備と土日用（毎時17分。何時間も抜けることがあるので、平日はふだん Claude の定期タスクが1日4回動かす）。夜中は休む（下の needed）
   push:                    # ニュースの作りを変えたら、すぐ試す（main 以外のブランチでは公開せず、作った news.json を成果物に残す）
     paths: [screener/news.py, .github/workflows/news.yml, requirements-news.txt]
   workflow_dispatch:
@@ -12,10 +12,23 @@ permissions:
 
 concurrency:
   group: news-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}   # 予備は、動いている途中の更新を止めずに、終わるのを待つ
 
 jobs:
+  # 定期実行のときだけ動く。日本時間の夜中（0〜7時）なら run に no を入れて休む（スマホを鳴らさないよう、朝の更新にまとめる）
+  needed:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        run: '[ "$(TZ=JST-9 date +%-H)" -ge 7 ] || echo "run=no" >> "$GITHUB_OUTPUT"'
+
   news:
+    needs: needed
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'no' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
