@@ -169,7 +169,7 @@ def main():
         if not found and args.kind == "daily":
             sent += len(tokens)
             continue
-        title = f"PEREGRAPH の点検: {len(found)}件おかしいです" if found else "PEREGRAPH の点検: 今週も異常なし"
+        title = f"RIDGELINE の点検: {len(found)}件おかしいです" if found else "RIDGELINE の点検: 今週も異常なし"
         body = "\n".join(f"・{p}" for p in found) + "\nClaude に「点検して」と伝えてください" if found \
             else "株価・決算・ニュースは予定どおり動いていて、データも新しいです"
         for token in tokens:

@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- 個人用のページなので検索エンジンには載せない -->
 <meta name="robots" content="noindex">
-<title>PEREGRAPH</title>
+<title>RIDGELINE</title>
 <!-- ホーム画面に追加したときの名前・アイコン（iPhone で通知を受け取るには、ホーム画面に追加して開く） -->
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="PEREGRAPH">
+<meta name="apple-mobile-web-app-title" content="RIDGELINE">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <!-- ☆と持ち株のクラウド（Firebase）の部品を早めに読み始める（開いた直後の「読み込み中」を短くする） -->
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
@@ -341,7 +341,7 @@ ul.news .clip[aria-pressed="true"] { color: var(--star); }
 <main class="wrap">
   <div class="pinned">
   <header>
-    <h1>PEREGRAPH</h1>
+    <h1>RIDGELINE</h1>
     <p class="sub" id="sub">決算の良かった銘柄</p>
   </header>
 
@@ -414,6 +414,7 @@ const STEP = 20;
 // shape は業績タブで出す方（good が好決算、improve が改善）
 // earnMarket は業績タブで出す市場
 const state = { market: "buzz", frame: "d", shape: "good", earnMarket: "jp", shown: STEP };
+// 端末に残す設定の名前（peregraph-…）は、前の名前のまま使い続ける。変えると、並び・通知・線の位置が消えてしまう
 // 新しい版に読み直したときは、見ていたタブ（とスクロールの位置）に戻す
 const RESUME_KEY = "peregraph-resume";
 let resumeY = 0;
@@ -1363,7 +1364,7 @@ async function togglePush() {
     } else {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
-        pushNote = "通知が許可されませんでした。スマホの設定 → 通知 → PEREGRAPH で許可してから、もう一度押してください。";
+        pushNote = "通知が許可されませんでした。スマホの設定 → 通知 → RIDGELINE で許可してから、もう一度押してください。";
       } else {
         const token = await m.getToken(messaging, { serviceWorkerRegistration: await pushRegistration() });
         if (!token) throw new Error("no-token");

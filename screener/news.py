@@ -28,7 +28,7 @@ import requests
 from .slots import JST
 
 PAGE_URL = "https://bnmmkmjdsf-commits.github.io/chart-shapes/"
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; peregraph-news personal-research)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; stock-news personal-research)"}
 # 経済ニュースの出どころ（名前, RSS の URL）。広く集めてから、信頼できる出どころに絞り、大事な話を上にする
 FEEDS = [
     ("Google ニュース", "https://news.google.com/rss/topics/CAAqJggKIiBDQkFTRWdvSUwyMHZNRGx6TVdZU0FtcGhHZ0pLVUNnQVAB?hl=ja&gl=JP&ceid=JP:ja"),
