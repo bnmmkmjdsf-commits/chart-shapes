@@ -60,28 +60,39 @@ STOCK_DAYS = 14        # 銘柄のニュースは直近14日
 WAIT = 1               # 1回読むごとに待つ秒数（相手に負担をかけない）
 
 
-class GoogleDown(Exception):
-    """Google ニュースが読み込みを断り続けている（この回はもう Google に聞かない）"""
+PATIENCE = 180         # 1回の更新で、1つの相手（サイト）の返事を待つ秒数の合計。超えたら、この回はもう聞かない（前に読んだものを残す）
+waited = {}            # 相手ごとの、返事を待った秒数（ふだんは1分もかからない。記録の最後に出す）
 
 
-google_down = False
+class Skipped(Exception):
+    """この回はもう聞かないと決めた相手"""
 
 
 def _get(url):
     """読みすぎで断られた（429）・相手が混んでいる（5xx）ときは、少し待って2回まで読み直す。
-    Google ニュースがそれでも駄目なら、この回はもう Google に聞かない（何十回も待たない）"""
-    global google_down
-    is_google = "news.google.com" in url
-    if is_google and google_down:
-        raise GoogleDown("Google ニュースが読めない回なので飛ばしました")
-    for wait in (20, 40, None):
-        res = requests.get(url, headers=HEADERS, timeout=30)
-        if not (res.status_code == 429 or res.status_code >= 500) or wait is None:
-            if is_google and (res.status_code == 429 or res.status_code >= 500):
-                google_down = True
-            res.raise_for_status()
-            return res
-        time.sleep(wait)
+    それでも Google ニュースが駄目なときと、どの相手でも待った時間の合計が PATIENCE を超えたときは、
+    この回はもう聞かない（相手が重い日に、更新が何十分もかからないように）"""
+    host = urllib.parse.urlsplit(url).netloc
+    if waited.get(host, 0) > PATIENCE:
+        raise Skipped(f"{host} が読めない・重い回なので飛ばしました")
+    start = time.monotonic()
+    try:
+        for wait in (20, 40, None):
+            res = requests.get(url, headers=HEADERS, timeout=30)
+            busy = res.status_code == 429 or res.status_code >= 500
+            if not busy or wait is None:
+                if busy and host == "news.google.com":
+                    waited[host] = float("inf")
+                res.raise_for_status()
+                return res
+            time.sleep(wait)
+    finally:
+        waited[host] = waited.get(host, 0) + time.monotonic() - start
+
+
+def _why(error):
+    """読めなかったわけ（記録用）。銘柄名の入った URL は出さず、種類と番号だけ"""
+    return f"{type(error).__name__} {getattr(getattr(error, 'response', None), 'status_code', '')}".strip()
 
 
 def _date(text):
@@ -579,8 +590,9 @@ def _sns(item):
     return bool(SNS_TITLE.search(item["t"])) or any(s.lower() in item["s"].lower() for s in SNS_SOURCE)
 
 
-def stock_news(market, code, name, log):
+def stock_news(market, code, name, log, before=()):
     """1銘柄のニュースと、日ごとの記事の本数。(記事, {日付: 本数}) を返す。読めなかったら (None, None)。
+    before は前の回の記事。開示だけが読めなかったときは、前の開示を残す（消えると、次の回にまた新しい開示として知らせてしまう）。
     Google ニュースは本文に名前が少し出るだけの記事や、似た言葉の記事も返すので、
     見出しにその銘柄の呼び名か略称がある記事だけを残す。適時開示はその会社のものなので、そのまま入れる。
     略称（ＥＤＰ など）は検索の言葉には足さない（正式な名前で見つかった記事の見出しを見るときだけ使う。別のものに当たらないように）"""
@@ -593,7 +605,7 @@ def stock_news(market, code, name, log):
             time.sleep(WAIT)  # 日本語の記事が少ない米国株は、英語の記事で足す
             items += _google_news(f"{query} stock", lang="en")
     except Exception as e:
-        log(f"  {code}: ニュースが読めませんでした（{e}）")
+        log(f"  {code}: ニュースが読めませんでした [{_why(e)}]（{e}）")
         return None, None  # 前のものを残す
     variants = variants + short_name(market, code)
     try:
@@ -609,7 +621,8 @@ def stock_news(market, code, name, log):
         try:
             items += _disclosures(code)
         except Exception as e:
-            log(f"  {code}: 開示が読めませんでした（{e}）")
+            log(f"  {code}: 開示が読めませんでした [{_why(e)}]（{e}）")
+            items += [it for it in before if it.get("k") == "開示"]
     names = variants + [_full_width(v) for v in variants if v.isascii()]
     return _distinct_titles(_recent(items, STOCK_DAYS, 100), names, STOCK_COUNT), days  # 同じ話題の記事は新しい1本だけ
 
@@ -932,7 +945,7 @@ def main():
                 name, sector = _stock_info(market, code)
                 time.sleep(WAIT)
                 before = (prev.get("stocks") or {}).get(f"{market}:{code}") or {}
-                got, days = stock_news(market, code, name, quiet)
+                got, days = stock_news(market, code, name, quiet, before.get("items") or [])
                 if got is None:
                     got = before.get("items") or []
                 days = _merge_days(days, before.get("days"))
@@ -963,6 +976,7 @@ def main():
     log(f"持ち株・注目のニュースを書きました（{len(cache)} 銘柄・記事 {sum(len(c['items']) for c in cache.values())} 本、"
         f"記事の無い銘柄 {sum(not c['items'] for c in cache.values())}、"
         f"決算の日が分かる銘柄 {sum(bool((c.get('earn') or {}).get('next')) for c in cache.values())}・見当 {sum(bool((c.get('earn') or {}).get('about')) for c in cache.values())}、テーマ {len(theme_cache)} 個）")
+    log("返事を待った秒数: " + "・".join(f"{host} {sec:.0f}" for host, sec in sorted(waited.items(), key=lambda x: -x[1])))
 
 
 if __name__ == "__main__":

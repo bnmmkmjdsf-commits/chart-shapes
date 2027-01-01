@@ -36,14 +36,17 @@ done
 [ -z "$id" ] && { echo "$NAME、動き始めませんでした"; exit 1; }
 
 # 8分ほど待つ（ふだんはニュースが3分、株価が5分前後）
+state=
 for _ in $(seq 24); do
-  state=$(gh api "$R/actions/runs/$id" --jq '"\(.status) \(.conclusion // "-") \(.updated_at)"')
+  now=$(gh api "$R/actions/runs/$id" --jq '"\(.status) \(.conclusion // "-") \(.updated_at)"') && state=$now
   [[ $state == completed* ]] && break
   sleep 20
 done
 read -r status conclusion ended <<<"$state"
-if [ "$status" != completed ]; then
-  echo "$NAME、まだ終わっていません（番号 $id）"; exit 1
+if [ -z "$status" ]; then
+  echo "$NAME、結果を確かめられませんでした（GitHub につながりません。番号 $id）"; exit 1
+elif [ "$status" != completed ]; then
+  echo "$NAME、いつもより時間がかかっています（$(clock "$since") に開始）。GitHub で動き続けているので、このままで大丈夫です"
 elif [ "$conclusion" = success ]; then
   echo "$NAME、完了（$(clock "$ended")）"
 else
